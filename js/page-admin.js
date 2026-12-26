@@ -6,6 +6,8 @@ import { fb } from './firebase-config.js';
 import {
   getAllData,
   adminUpdateTicket,
+  pauseTicketSla,
+  resumeTicketSla,
   importManholesBulk,
   isLiveFirebase,
   resetDemoData
@@ -28,6 +30,9 @@ import {
   escapeHtml,
   statusBadgeHtml,
   severityBadgeHtml,
+  renderSlaBadgeHtml,
+  renderBeforeAfterHtml,
+  openRtiBriefModal,
   formatDateTime,
   showToast,
   openModal,
@@ -157,11 +162,10 @@ function renderQueue() {
         </td>
         <td>
           ${severityBadgeHtml(r.severity)}
-          <div class="mt-1"><span class="sla-timer ${sla.cssClass}">${escapeHtml(sla.label)}</span></div>
+          <div class="mt-1">${renderSlaBadgeHtml(r)}</div>
         </td>
         <td>
           ${statusBadgeHtml(r.status)}
-          ${breached ? '<div class="mt-1"><span class="badge badge-sla-breach">SLA BREACHED</span></div>' : ''}
           ${r.isDlpReopen ? '<div class="mt-1"><span class="badge badge-warranty">DLP Warranty</span></div>' : ''}
         </td>
         <td>
@@ -169,11 +173,14 @@ function renderQueue() {
           <span class="text-small text-muted">${escapeHtml(r.assignedOfficer || '—')}</span>
         </td>
         <td class="text-small">
-          ${r.media?.hasPhoto ? 'Photo' : '—'}${r.media?.hasVideo ? ' + Video' : ''}
-          ${r.repairProof ? '<div class="text-success"><strong>After Proof</strong></div>' : ''}
+          ${r.photoUrl || r.media?.hasPhoto ? 'Before' : '—'}${r.afterPhotoUrl || r.repairProof ? ' + After' : ''}
+          ${r.repairProof ? '<div class="text-success"><strong>Proof Uploaded</strong></div>' : ''}
         </td>
         <td class="no-print">
-          <button type="button" class="btn btn-outline btn-sm" data-manage-id="${escapeHtml(r.ticketId)}">Verify / Assign</button>
+          <div class="btn-group">
+            <button type="button" class="btn btn-outline btn-sm" data-manage-id="${escapeHtml(r.ticketId)}">Verify / Assign</button>
+            <button type="button" class="btn btn-navy btn-sm" data-adm-rti="${escapeHtml(r.ticketId)}">Brief (PDF)</button>
+          </div>
         </td>
       </tr>
     `;
@@ -181,6 +188,9 @@ function renderQueue() {
 
   tbody.querySelectorAll('[data-manage-id]').forEach((btn) => {
     btn.addEventListener('click', () => openManageModal(btn.getAttribute('data-manage-id')));
+  });
+  tbody.querySelectorAll('[data-adm-rti]').forEach((btn) => {
+    btn.addEventListener('click', () => openRtiBriefModal(btn.getAttribute('data-adm-rti')));
   });
 }
 
@@ -200,8 +210,57 @@ function openManageModal(ticketId) {
     appData.contractors.map((c) => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.name)}</option>`).join('');
   conSel.value = r.contractorId || '';
   document.getElementById('mng-officer').value = r.assignedOfficer || '';
+  document.getElementById('mng-before-after').innerHTML = renderBeforeAfterHtml(r);
+  const pauseStateEl = document.getElementById('mng-pause-state');
+  const resumeBtn = document.getElementById('btn-mng-resume-sla');
+  const pauseBtn = document.getElementById('btn-mng-pause-sla');
+  if (r.slaPaused) {
+    pauseStateEl.innerHTML = `<span class="badge badge-sla-paused">SLA PAUSED</span> Reason: <strong>${escapeHtml(r.slaPaused.reason)}</strong> ${escapeHtml(r.slaPaused.details || '')} — paused by ${escapeHtml(r.slaPaused.pausedBy)} at ${formatDateTime(r.slaPaused.pausedAt)}`;
+    resumeBtn.style.display = 'inline-flex';
+    pauseBtn.style.display = 'none';
+  } else {
+    pauseStateEl.textContent = 'SLA timer is currently active. Pausing requires a mandatory reason code logged to admin_logs.';
+    resumeBtn.style.display = 'none';
+    pauseBtn.style.display = 'inline-flex';
+  }
+  document.getElementById('mng-pause-reason').value = '';
+  document.getElementById('mng-pause-details').value = '';
   openModal('manage-ticket-modal');
 }
+
+document.getElementById('btn-mng-pause-sla').addEventListener('click', async () => {
+  const ticketId = document.getElementById('mng-ticket-id').value;
+  const reason = document.getElementById('mng-pause-reason').value;
+  const details = document.getElementById('mng-pause-details').value.trim();
+  if (!reason) {
+    showToast('Select a mandatory SLA pause reason code first.', 'warning');
+    return;
+  }
+  if (reason === 'Other — Specify' && !details) {
+    showToast('Please specify the reason details when choosing "Other — Specify".', 'warning');
+    return;
+  }
+  const session = getSession();
+  await pauseTicketSla(ticketId, { reason, details, actorName: session?.name || 'Municipal Admin' });
+  closeModal('manage-ticket-modal');
+  showToast(`SLA paused on ${ticketId} (${reason}) and logged to immutable audit trail.`, 'info', 4800);
+  await refreshAll();
+});
+
+document.getElementById('btn-mng-resume-sla').addEventListener('click', async () => {
+  const ticketId = document.getElementById('mng-ticket-id').value;
+  const session = getSession();
+  await resumeTicketSla(ticketId, session?.name || 'Municipal Admin');
+  closeModal('manage-ticket-modal');
+  showToast(`SLA timer resumed for ${ticketId}.`, 'success');
+  await refreshAll();
+});
+
+document.getElementById('btn-mng-rti').addEventListener('click', () => {
+  const ticketId = document.getElementById('mng-ticket-id').value;
+  closeModal('manage-ticket-modal');
+  openRtiBriefModal(ticketId);
+});
 
 document.getElementById('manage-ticket-form').addEventListener('submit', async (e) => {
   e.preventDefault();

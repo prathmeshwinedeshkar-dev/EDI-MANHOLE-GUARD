@@ -50,22 +50,29 @@ service cloud.firestore {
         || (
           isSignedIn()
           && request.resource.data.diff(resource.data).affectedKeys()
-            .hasOnly(['upvoteCount', 'duplicateReports', 'updatedAt'])
+            .hasOnly(['upvoteCount', 'upvotes', 'priority', 'duplicateReports', 'updatedAt'])
           && request.resource.data.upvoteCount == resource.data.upvoteCount + 1
         )
         || (
           isSignedIn()
-          && resource.data.status == 'Repaired'
+          && resource.data.status in ['Repaired', 'Ready for Officer Verification']
           && request.resource.data.diff(resource.data).affectedKeys()
-            .hasOnly(['citizenVerification', 'status', 'updatedAt'])
+            .hasOnly(['citizenVerification', 'status', 'resolvedAt', 'isDlpReopen', 'updatedAt'])
           && request.resource.data.status in ['Resolved', 'Open']
+        )
+        || (
+          isSignedIn()
+          && resource.data.status == 'Resolved'
+          && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['status', 'isDlpReopen', 'reopenCount', 'priority', 'resolvedAt', 'slaPaused', 'reopenHistory', 'reopenPhotoUrl', 'updatedAt'])
+          && request.resource.data.status == 'Open'
         )
         || (
           isContractor()
           && resource.data.contractorId == request.auth.token.contractorId
           && request.resource.data.diff(resource.data).affectedKeys()
-            .hasOnly(['status', 'repairProof', 'dispute', 'updatedAt'])
-          && request.resource.data.status in ['Repaired', 'Disputed', 'Under Repair']
+            .hasOnly(['status', 'repairProof', 'afterPhotoUrl', 'dispute', 'updatedAt'])
+          && request.resource.data.status in ['Repaired', 'Ready for Officer Verification', 'Disputed', 'Under Repair']
         );
 
       // No client-side deletion to preserve civic audit integrity

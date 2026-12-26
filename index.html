@@ -63,7 +63,7 @@
               <h2 id="report-form-heading">Submit Civic Hazard Report</h2>
               <span class="text-small text-muted">Anonymous reporting · No login or personal phone number required (DPDP Act, 2023 aligned)</span>
             </div>
-            <span class="badge badge-navy">20m Cluster Active</span>
+            <span class="badge badge-navy">25m Cluster Active</span>
           </div>
 
           <!-- Dynamic Duplicate Cluster & DLP Warranty Warning Area -->
@@ -154,10 +154,11 @@
                 </div>
               </div>
               <div class="form-group">
-                <label class="form-label" for="rep-video" data-i18n="lblVideo">Short Video Evidence (Optional, max 15 sec / 15 MB)</label>
+                <label class="form-label" for="rep-video" data-i18n="lblVideo">Short Video Evidence (Optional)</label>
                 <div class="upload-box">
-                  <input type="file" id="rep-video" accept="video/mp4,video/webm,video/quicktime" />
-                  <div class="text-small text-muted mt-1">MP4/WebM/MOV · Auto-checked for duration &amp; size</div>
+                  <input type="file" id="rep-video" accept="video/mp4,video/webm,video/quicktime" disabled />
+                  <div class="text-small mt-1" style="color:var(--amber); font-weight:600;" data-i18n="videoDisabledNote">Video uploads disabled in Spark-plan pilot mode.</div>
+                  <div class="text-small text-muted">Photos compress to ~100–200 KB base64 and save directly in Firestore (zero Storage billing).</div>
                   <div id="video-preview" class="media-preview-row"></div>
                 </div>
               </div>
@@ -194,7 +195,8 @@
               </div>
               <div class="text-small text-muted mt-1">
                 Quick check:
-                <button type="button" class="btn btn-outline btn-sm" data-quick-ticket="MG-PUNE-2026-1005" style="padding:0.15rem 0.45rem; font-size:0.74rem;">MG-PUNE-2026-1005 (Verify Repair)</button>
+                <button type="button" class="btn btn-outline btn-sm" data-quick-ticket="MG-PUNE-2026-1005" style="padding:0.15rem 0.45rem; font-size:0.74rem;">MG-PUNE-2026-1005 (Verify)</button>
+                <button type="button" class="btn btn-outline btn-sm" data-quick-ticket="MG-PUNE-2026-1007" style="padding:0.15rem 0.45rem; font-size:0.74rem;">MG-PUNE-2026-1007 (7-Day Re-open)</button>
                 <button type="button" class="btn btn-outline btn-sm" data-quick-ticket="MG-PUNE-2026-1001" style="padding:0.15rem 0.45rem; font-size:0.74rem;">MG-PUNE-2026-1001 (SLA Breached)</button>
               </div>
             </form>

@@ -1070,6 +1070,70 @@ td.num, th.num {
 .sla-ok { background: var(--green-soft); color: var(--green); }
 .sla-warn { background: var(--amber-soft); color: var(--amber); }
 .sla-breach { background: var(--crimson-soft); color: var(--crimson); }
+.sla-paused { background: #E0F2FE; color: #075985; border: 1px solid #7DD3FC; }
+.badge-sla-paused { background: #075985; color: #FFFFFF; border-color: #0C4A6E; text-transform: uppercase; font-size: 0.7rem; }
+.badge-escalated { background: #7C2D12; color: #FFFFFF; border-color: #9A3412; font-size: 0.7rem; }
+
+/* Side-by-side Before / After Evidence Grid */
+.before-after-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem;
+  margin-top: 0.65rem;
+}
+.evidence-frame {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+  overflow: hidden;
+}
+.evidence-frame-label {
+  background: var(--navy);
+  color: #FFFFFF;
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 0.25rem 0.5rem;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+.evidence-frame-label.after { background: var(--green); }
+.evidence-frame img {
+  display: block;
+  width: 100%;
+  height: 150px;
+  object-fit: cover;
+}
+.evidence-placeholder {
+  height: 120px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 0.75rem;
+  font-size: 0.78rem;
+  color: var(--text-muted);
+}
+
+/* Official RTI / Audit Brief Document */
+.rti-doc {
+  border: 2px solid var(--navy);
+  border-radius: 4px;
+  padding: 1.15rem;
+  background: #FFFFFF;
+}
+.rti-doc-head {
+  border-bottom: 2px solid var(--navy);
+  padding-bottom: 0.65rem;
+  margin-bottom: 0.85rem;
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+@media (max-width: 560px) {
+  .before-after-grid { grid-template-columns: 1fr; }
+}
 
 .score-bar-track {
   width: 100%;
@@ -1181,4 +1245,25 @@ td.num, th.num {
     border-top: 1px solid #000000 !important;
   }
   .site-footer a { color: #000000 !important; }
+  /* When printing an open RTI Official Brief modal, print ONLY the brief */
+  body.printing-rti > *:not(#rti-brief-modal) {
+    display: none !important;
+  }
+  body.printing-rti #rti-brief-modal {
+    position: static !important;
+    display: block !important;
+    background: #FFFFFF !important;
+    padding: 0 !important;
+  }
+  body.printing-rti #rti-brief-modal .modal-dialog {
+    max-width: 100% !important;
+    max-height: none !important;
+    border: none !important;
+    box-shadow: none !important;
+    overflow: visible !important;
+  }
+  body.printing-rti #rti-brief-modal .modal-head,
+  body.printing-rti #rti-brief-modal .modal-foot {
+    display: none !important;
+  }
 }

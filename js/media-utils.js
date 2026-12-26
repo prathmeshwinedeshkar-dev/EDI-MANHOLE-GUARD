@@ -5,8 +5,9 @@
  * - Safe DataURL/Blob generation for Demo Mode & Firebase Storage uploads
  */
 
-export const MAX_IMAGE_DIM = 1280;
-export const IMAGE_QUALITY = 0.74;
+export const MAX_IMAGE_DIM = 960;
+export const IMAGE_QUALITY = 0.65;
+export const VIDEO_UPLOAD_DISABLED_NOTE = 'Video uploads disabled in Spark-plan pilot mode.';
 export const MAX_VIDEO_SECONDS = 15;
 export const MAX_VIDEO_BYTES = 15 * 1024 * 1024; // 15 MB
 export const ALLOWED_IMAGE_TYPES = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'];

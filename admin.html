@@ -115,6 +115,7 @@
                 <option value="Assigned">Assigned</option>
                 <option value="Under Repair">Under Repair</option>
                 <option value="Repaired">Repaired (Pending Verify)</option>
+                <option value="Ready for Officer Verification">Ready for Officer Verification</option>
                 <option value="Disputed">Disputed</option>
                 <option value="Resolved">Resolved</option>
               </select>
@@ -318,6 +319,7 @@
                 <option value="Assigned">Assigned</option>
                 <option value="Under Repair">Under Repair</option>
                 <option value="Repaired">Repaired (Pending Citizen Verify)</option>
+                <option value="Ready for Officer Verification">Ready for Officer Verification</option>
                 <option value="Resolved">Resolved</option>
                 <option value="Disputed">Disputed / Utility Transfer</option>
               </select>
@@ -330,6 +332,32 @@
           <div class="form-group">
             <label class="form-label" for="mng-officer">Assigned Ward Officer</label>
             <input type="text" id="mng-officer" class="form-control" />
+          </div>
+          <div id="mng-before-after"></div>
+          <div style="border-top:1px solid var(--border-light); margin-top:1rem; padding-top:0.85rem;">
+            <h4 style="margin-bottom:0.35rem;">Supervised SLA Pause (Mandatory Reason Code)</h4>
+            <div id="mng-pause-state" class="text-small text-muted mb-1"></div>
+            <div class="form-row">
+              <div class="form-group mb-1">
+                <label class="form-label text-small" for="mng-pause-reason">Reason Code</label>
+                <select id="mng-pause-reason" class="form-control">
+                  <option value="">— Select Mandatory Reason —</option>
+                  <option value="Utility NOC Pending">Utility NOC Pending</option>
+                  <option value="Active Flooding">Active Flooding</option>
+                  <option value="Traffic Police Clearance">Traffic Police Clearance</option>
+                  <option value="Other — Specify">Other — Specify</option>
+                </select>
+              </div>
+              <div class="form-group mb-1">
+                <label class="form-label text-small" for="mng-pause-details">Details / Reference</label>
+                <input type="text" id="mng-pause-details" class="form-control" placeholder="Required if 'Other' selected" />
+              </div>
+            </div>
+            <div class="btn-group">
+              <button type="button" class="btn btn-outline btn-sm" id="btn-mng-pause-sla">Pause SLA Timer</button>
+              <button type="button" class="btn btn-success btn-sm" id="btn-mng-resume-sla" style="display:none;">Resume SLA Timer</button>
+              <button type="button" class="btn btn-navy btn-sm" id="btn-mng-rti">Download Official Brief (PDF/Print)</button>
+            </div>
           </div>
         </div>
         <div class="modal-foot">

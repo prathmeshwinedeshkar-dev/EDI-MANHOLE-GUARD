@@ -3,7 +3,16 @@
  */
 
 import { applyTranslations, getLang, setLang, t, translateStatus, translateSeverity } from './i18n.js';
-import { getOfflineDrafts, isLiveFirebase, syncAllOfflineDrafts } from './data-service.js';
+import {
+  getAllData,
+  getOfflineDrafts,
+  isLiveFirebase,
+  reopenResolvedTicket,
+  syncAllOfflineDrafts
+} from './data-service.js';
+import { compressImageFile, formatBytes } from './media-utils.js';
+import { evaluateSla, isWithinReopenWindow, formatINR } from './scoring.js';
+import { formatCoords } from './geo-utils.js';
 
 export function escapeHtml(str) {
   return String(str ?? '')
@@ -20,6 +29,7 @@ export function statusBadgeHtml(status) {
     'Assigned': 'badge-assigned',
     'Under Repair': 'badge-repair',
     'Repaired': 'badge-repaired',
+    'Ready for Officer Verification': 'badge-repaired',
     'Resolved': 'badge-resolved',
     'Disputed': 'badge-disputed'
   };
@@ -101,7 +111,8 @@ export function initChrome(activePage) {
   const navItems = [
     { id: 'index', href: 'index.html', i18n: 'navReport', label: 'Report Hazard' },
     { id: 'map', href: 'map.html', i18n: 'navMap', label: 'Live Incident Map' },
-    { id: 'contractors', href: 'contractors.html', i18n: 'navContractors', label: 'Contractor Scorecards' },
+    { id: 'contractors', href: 'contractors.html', i18n: 'navContractors', label: 'Scorecards' },
+    { id: 'contractor', href: 'contractor.html', i18n: 'navContractorPortal', label: 'Contractor Portal' },
     { id: 'admin', href: 'admin.html', i18n: 'navAdmin', label: 'Municipal Admin' },
     { id: 'ip', href: 'ip-licensing.html', i18n: 'navIp', label: 'IP & Licensing' }
   ];
@@ -278,6 +289,259 @@ export function initChrome(activePage) {
 
   applyTranslations(getLang());
   refreshConnectivityBanners();
+  ensureSharedGovernanceModals();
+  ensurePwaManifestAndSw();
+}
+
+function ensurePwaManifestAndSw() {
+  if (!document.querySelector('link[rel="manifest"]')) {
+    const link = document.createElement('link');
+    link.rel = 'manifest';
+    link.href = 'manifest.json';
+    document.head.appendChild(link);
+  }
+  if (!document.querySelector('meta[name="theme-color"]')) {
+    const meta = document.createElement('meta');
+    meta.name = 'theme-color';
+    meta.content = '#0B2545';
+    document.head.appendChild(meta);
+  }
+  if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+    navigator.serviceWorker.register('./sw.js').catch(() => null);
+  }
+}
+
+/**
+ * Shared Side-by-Side Before / After Proof-of-Resolution Renderer
+ * Includes GPS proximity check badge (~100m threshold).
+ */
+export function renderBeforeAfterHtml(report) {
+  const beforeUrl = report.photoUrl || report.media?.photoUrl || null;
+  const afterUrl = report.afterPhotoUrl || report.repairProof?.photoUrl || report.repairProof?.afterPhotoUrl || null;
+  const rp = report.repairProof;
+
+  let gpsBadge = '';
+  if (rp) {
+    if (rp.geoVerified) {
+      gpsBadge = `<span class="badge badge-resolved">GPS Verified (${rp.distanceMeters ?? 0}m from pin)</span>`;
+    } else if (rp.demoOverride) {
+      gpsBadge = `<span class="badge badge-assigned">Desktop Override / GPS Unverified</span>`;
+    } else if (typeof rp.distanceMeters === 'number') {
+      gpsBadge = `<span class="badge badge-open">GPS Flagged (${rp.distanceMeters}m away &gt; 100m)</span>`;
+    } else {
+      gpsBadge = `<span class="badge badge-disputed">GPS Coordinates Unavailable</span>`;
+    }
+  }
+
+  return `
+    <div class="mt-1">
+      ${gpsBadge ? `<div class="mb-1">${gpsBadge}</div>` : ''}
+      <div class="before-after-grid">
+        <div class="evidence-frame">
+          <div class="evidence-frame-label">Before (Original Hazard)</div>
+          ${beforeUrl
+            ? `<img src="${escapeHtml(beforeUrl)}" alt="Original hazard evidence photo" />`
+            : `<div class="evidence-placeholder">${report.media?.hasPhoto ? `File: ${escapeHtml(report.media.photoLabel || 'Recorded')}<br />(No inline image stored)` : 'No Before photo attached'}</div>`}
+        </div>
+        <div class="evidence-frame">
+          <div class="evidence-frame-label after">After (Repair Proof)</div>
+          ${afterUrl
+            ? `<img src="${escapeHtml(afterUrl)}" alt="After-repair proof photo" />`
+            : `<div class="evidence-placeholder">${rp?.hasPhoto ? `File: ${escapeHtml(rp.photoLabel || 'Recorded')}<br />(No inline image stored)` : 'Awaiting contractor After photo'}</div>`}
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+/**
+ * Shared SLA / Escalation / Pause Badge helper
+ */
+export function renderSlaBadgeHtml(report) {
+  const sla = evaluateSla(report);
+  if (sla.isPaused) {
+    return `<span class="badge badge-sla-paused">SLA PAUSED — ${escapeHtml(sla.pauseReason)}</span>`;
+  }
+  if (sla.isBreached && !['Resolved', 'Disputed'].includes(report.status)) {
+    return `<span class="badge badge-sla-breach">SLA BREACHED (+${sla.breachHours}h) — ESCALATED</span>`;
+  }
+  return `<span class="sla-timer ${sla.cssClass}">${escapeHtml(sla.label)}</span>`;
+}
+
+/**
+ * Inject shared RTI Official Brief modal + 7-Day Citizen Re-open modal into DOM once.
+ */
+function ensureSharedGovernanceModals() {
+  if (!document.getElementById('rti-brief-modal')) {
+    const div = document.createElement('div');
+    div.id = 'rti-brief-modal';
+    div.className = 'modal-backdrop';
+    div.setAttribute('role', 'dialog');
+    div.setAttribute('aria-modal', 'true');
+    div.setAttribute('aria-hidden', 'true');
+    div.innerHTML = `
+      <div class="modal-dialog wide">
+        <div class="modal-head">
+          <h3>Official Complaint &amp; Audit Brief (RTI / PMC Care Ready)</h3>
+          <button type="button" class="modal-close" data-close-modal="rti-brief-modal" aria-label="Close">&times;</button>
+        </div>
+        <div class="modal-body" id="rti-brief-body"></div>
+        <div class="modal-foot">
+          <button type="button" class="btn btn-outline" data-close-modal="rti-brief-modal">Close</button>
+          <button type="button" class="btn btn-navy" id="btn-print-rti-brief">Print / Save Official PDF</button>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(div);
+    div.querySelector('[data-close-modal="rti-brief-modal"]').addEventListener('click', () => closeModal('rti-brief-modal'));
+    div.querySelector('#btn-print-rti-brief').addEventListener('click', () => {
+      document.body.classList.add('printing-rti');
+      window.print();
+      setTimeout(() => document.body.classList.remove('printing-rti'), 400);
+    });
+  }
+
+  if (!document.getElementById('reopen-ticket-modal')) {
+    const div = document.createElement('div');
+    div.id = 'reopen-ticket-modal';
+    div.className = 'modal-backdrop';
+    div.setAttribute('role', 'dialog');
+    div.setAttribute('aria-modal', 'true');
+    div.setAttribute('aria-hidden', 'true');
+    div.innerHTML = `
+      <div class="modal-dialog">
+        <div class="modal-head">
+          <h3>Not Fixed — Re-open Ticket (7-Day Challenge)</h3>
+          <button type="button" class="modal-close" data-close-modal="reopen-ticket-modal" aria-label="Close">&times;</button>
+        </div>
+        <form id="shared-reopen-form">
+          <div class="modal-body">
+            <input type="hidden" id="shared-reopen-id" />
+            <div class="callout warning text-small">
+              Challenging a closure re-opens the ticket, increments the contractor&rsquo;s <strong>DLP Warranty Re-open</strong> count, adjusts their public trust score, and writes an immutable entry to <code>admin_logs</code>.
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="shared-reopen-note">What is still hazardous? <span class="required-star">*</span></label>
+              <textarea id="shared-reopen-note" class="form-control" rows="3" required placeholder="e.g., Cover rattles/cracked again, edge still open, temporary patch washed away."></textarea>
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="shared-reopen-photo">Fresh Evidence Photo (Base64 stored in Firestore)</label>
+              <input type="file" id="shared-reopen-photo" class="form-control" accept="image/jpeg,image/png,image/webp" />
+              <div id="shared-reopen-photo-meta" class="text-small text-muted mt-1">Compressed client-side to ~100–200 KB</div>
+            </div>
+          </div>
+          <div class="modal-foot">
+            <button type="button" class="btn btn-outline" data-close-modal="reopen-ticket-modal">Cancel</button>
+            <button type="submit" class="btn btn-danger">Submit Challenge &amp; Re-open</button>
+          </div>
+        </form>
+      </div>
+    `;
+    document.body.appendChild(div);
+    let reopenPhotoObj = null;
+    div.querySelector('[data-close-modal="reopen-ticket-modal"]').addEventListener('click', () => closeModal('reopen-ticket-modal'));
+    div.querySelector('#shared-reopen-photo').addEventListener('change', async (e) => {
+      const f = e.target.files[0];
+      if (!f) { reopenPhotoObj = null; return; }
+      try {
+        reopenPhotoObj = await compressImageFile(f);
+        div.querySelector('#shared-reopen-photo-meta').textContent = `Ready: ${formatBytes(reopenPhotoObj.compressedBytes)} (compressed)`;
+      } catch (err) {
+        showToast(err.message, 'error');
+        e.target.value = '';
+      }
+    });
+    div.querySelector('#shared-reopen-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const ticketId = div.querySelector('#shared-reopen-id').value;
+      const note = div.querySelector('#shared-reopen-note').value.trim();
+      try {
+        await reopenResolvedTicket(ticketId, { note, photo: reopenPhotoObj });
+        closeModal('reopen-ticket-modal');
+        reopenPhotoObj = null;
+        div.querySelector('#shared-reopen-form').reset();
+        showToast(`Ticket ${ticketId} re-opened! Contractor DLP re-open counter incremented.`, 'warning', 5200);
+        window.dispatchEvent(new CustomEvent('mg:data-changed'));
+      } catch (err) {
+        showToast(`Failed to re-open: ${err.message}`, 'error');
+      }
+    });
+  }
+}
+
+export function openReopenModal(ticketId) {
+  ensureSharedGovernanceModals();
+  const idInput = document.getElementById('shared-reopen-id');
+  const noteInput = document.getElementById('shared-reopen-note');
+  const meta = document.getElementById('shared-reopen-photo-meta');
+  if (idInput) idInput.value = ticketId;
+  if (noteInput) noteInput.value = '';
+  if (meta) meta.textContent = 'Compressed client-side to ~100–200 KB';
+  openModal('reopen-ticket-modal');
+}
+
+export async function openRtiBriefModal(ticketId) {
+  ensureSharedGovernanceModals();
+  const data = await getAllData();
+  const r = data.reports.find((x) => x.ticketId === ticketId);
+  if (!r) {
+    showToast(`Ticket ${ticketId} not found.`, 'error');
+    return;
+  }
+  const con = data.contractors.find((c) => c.id === r.contractorId);
+  const tnd = data.tenders.find((t) => t.id === r.tenderId);
+  const sla = evaluateSla(r);
+  const body = document.getElementById('rti-brief-body');
+  const reopenOk = isWithinReopenWindow(r);
+
+  body.innerHTML = `
+    <div class="rti-doc">
+      <div class="rti-doc-head">
+        <div>
+          <div style="font-size:0.75rem; font-weight:700; color:var(--blue); text-transform:uppercase;">ManholeGuard™ v2.0 · Official Civic Audit Brief</div>
+          <h2 style="margin:0.15rem 0;">Ticket Reference: <span class="mono">${escapeHtml(r.ticketId)}</span></h2>
+          <div class="text-small text-muted">Generated: ${formatDateTime(new Date().toISOString())} · Ready for PMC Care / RTI Act 2005 Attachment</div>
+        </div>
+        <div style="text-align:right;">
+          ${statusBadgeHtml(r.status)}<br />
+          <div class="mt-1">${renderSlaBadgeHtml(r)}</div>
+        </div>
+      </div>
+
+      <dl class="kv-list mb-2">
+        <dt>Hazard Severity</dt><dd>${severityBadgeHtml(r.severity)} · Priority: <strong>${escapeHtml(r.priority || 'Standard')}</strong></dd>
+        <dt>Location / Ward</dt><dd>${escapeHtml(r.landmark)} (${escapeHtml(r.ward)})</dd>
+        <dt>GPS Coordinates</dt><dd class="mono">${formatCoords(r.lat, r.lng)}</dd>
+        <dt>Reported At</dt><dd>${formatDateTime(r.createdAt)}</dd>
+        <dt>SLA Deadline</dt><dd>${formatDateTime(r.slaDeadline)} ${sla.breachHours ? `<strong class="text-danger">(Breached by ${sla.breachHours} hrs)</strong>` : ''}</dd>
+        ${r.slaPaused ? `<dt>SLA Pause Reason</dt><dd><strong>${escapeHtml(r.slaPaused.reason)}</strong> — ${escapeHtml(r.slaPaused.details || 'N/A')} (${escapeHtml(r.slaPaused.pausedBy)}, ${formatDateTime(r.slaPaused.pausedAt)})</dd>` : ''}
+        <dt>Community Upvotes</dt><dd><strong>${r.upvotes || r.upvoteCount || 1}</strong> citizen confirmation(s)</dd>
+        <dt>DLP Warranty Re-opens</dt><dd><strong>${r.reopenCount || (r.isDlpReopen ? 1 : 0)}</strong> ${r.isDlpReopen ? '<span class="badge badge-warranty">Under Warranty</span>' : ''}</dd>
+        <dt>Assigned Engineer</dt><dd>${escapeHtml(tnd?.engineerInCharge || r.assignedOfficer || 'Ward Officer Role')}</dd>
+        <dt>Contractor Name</dt><dd>${escapeHtml(con ? con.name : 'Pending Assignment')}</dd>
+        <dt>License / Reg. No.</dt><dd class="mono">${escapeHtml(con ? con.regNo : '—')}</dd>
+        <dt>Contract Tenure</dt><dd>${escapeHtml(con?.contractTenure || (tnd ? `${tnd.startDate} to ${tnd.dlpExpiryDate}` : '—'))}</dd>
+        <dt>Promised DLP / Warranty</dt><dd>${tnd?.dlpYears || con?.dlpYears ? `${tnd?.dlpYears || con?.dlpYears} Years` : '—'} ${tnd?.dlpExpiryDate ? `(Expiry: ${escapeHtml(tnd.dlpExpiryDate)})` : ''}</dd>
+        ${tnd ? `<dt>Tender ID / Value</dt><dd><span class="mono">${escapeHtml(tnd.id)}</span> · ${formatINR(tnd.contractValueINR)}</dd>` : ''}
+        <dt>Citizen Description</dt><dd>${escapeHtml(r.description)}</dd>
+      </dl>
+
+      <h4>Before &amp; After Photographic Proof-of-Resolution</h4>
+      ${renderBeforeAfterHtml(r)}
+
+      ${r.reopenPhotoUrl ? `
+        <div class="mt-2">
+          <h4>Latest Citizen Re-open Challenge Photo</h4>
+          <img src="${escapeHtml(r.reopenPhotoUrl)}" alt="Citizen re-open challenge evidence" style="max-width:300px; border:1px solid var(--border); border-radius:4px;" />
+        </div>
+      ` : ''}
+
+      <div class="text-small text-muted mt-2" style="border-top:1px solid var(--border-light); padding-top:0.5rem;">
+        <strong>Citizen Rights Note:</strong> Under the 7-day challenge window, resolved tickets may be re-opened if the repair fails (${reopenOk ? 'currently ELIGIBLE for re-open' : 'outside 7-day window or not yet resolved'}). Verify official records with the concerned Municipal Corporation (PMC Care: 1800-1030-222 | National Emergency: 112).
+      </div>
+    </div>
+  `;
+  openModal('rti-brief-modal');
 }
 
 export async function refreshConnectivityBanners() {

@@ -2,14 +2,18 @@
  * ManholeGuard v2.0 — Live Incident & Manhole Asset Registry Map
  */
 
-import { getAllData } from './data-service.js';
+import { getAllData, confirmUpvoteDuplicate } from './data-service.js';
 import { INDIA_CENTER, INDIA_CITIES, PUNE_CENTER, isWithinDlp, formatCoords } from './geo-utils.js';
-import { evaluateSla, computeContractorScorecard, formatINR } from './scoring.js';
+import { evaluateSla, isWithinReopenWindow, computeContractorScorecard, formatINR } from './scoring.js';
 import {
   initChrome,
   escapeHtml,
   statusBadgeHtml,
   severityBadgeHtml,
+  renderSlaBadgeHtml,
+  openRtiBriefModal,
+  openReopenModal,
+  showToast,
   exportToCsv
 } from './ui-common.js';
 
@@ -140,32 +144,39 @@ function renderAll() {
 
   for (const r of reports) {
     const sla = evaluateSla(r);
-    const breached = sla.isBreached && !['Resolved', 'Disputed'].includes(r.status);
+    const breached = sla.isBreached && !sla.isPaused && !['Resolved', 'Disputed'].includes(r.status);
     const con = scoreMap.get(r.contractorId);
     const tnd = tenderMap.get(r.tenderId);
+    const reopenOk = isWithinReopenWindow(r);
+    const votes = r.upvotes || r.upvoteCount || 1;
 
     L.marker([r.lat, r.lng], { icon: makePinIcon(statusColor(r, sla), breached) })
       .bindPopup(`
-        <div style="min-width:230px;">
+        <div style="min-width:265px;">
           <div style="display:flex; justify-content:space-between; gap:6px; align-items:center;">
             <strong class="mono">${escapeHtml(r.ticketId)}</strong>
             ${statusBadgeHtml(r.status)}
           </div>
-          <div style="margin:4px 0;">
+          <div style="margin:4px 0; display:flex; flex-wrap:wrap; gap:3px;">
             ${severityBadgeHtml(r.severity)}
-            ${breached ? '<span class="badge badge-sla-breach">SLA BREACHED</span>' : ''}
+            ${renderSlaBadgeHtml(r)}
             ${r.isDlpReopen ? '<span class="badge badge-warranty">Under Warranty</span>' : ''}
+            ${votes >= 3 ? `<span class="badge badge-escalated">${votes} Upvotes</span>` : ''}
           </div>
           <div><strong>${escapeHtml(r.ward)}</strong> — ${escapeHtml(r.landmark)}</div>
           <div class="text-small text-muted" style="margin:3px 0;">${escapeHtml(r.description)}</div>
-          <div class="text-small">
-            <strong>SLA:</strong> <span class="sla-timer ${sla.cssClass}">${escapeHtml(sla.label)}</span><br />
+          <div class="text-small" style="border-top:1px solid #E5E7EB; padding-top:4px; margin-top:4px;">
+            <strong>Engineer:</strong> ${escapeHtml(tnd?.engineerInCharge || r.assignedOfficer || 'Ward Officer Role')}<br />
             <strong>Contractor:</strong> ${escapeHtml(con ? `${con.name} (${con.metrics.score}★)` : 'Unassigned')}<br />
-            <strong>Tender:</strong> <span class="mono">${escapeHtml(r.tenderId || '—')}</span>${tnd ? ` · ${formatINR(tnd.contractValueINR)}` : ''}<br />
-            <strong>Reports Merged:</strong> ${r.upvoteCount || 1} citizen(s)
+            <strong>License No.:</strong> <span class="mono">${escapeHtml(con?.regNo || '—')}</span><br />
+            <strong>Tenure:</strong> ${escapeHtml(con?.contractTenure || (tnd ? `${tnd.startDate} to ${tnd.dlpExpiryDate}` : '—'))}<br />
+            <strong>DLP / Warranty:</strong> ${tnd?.dlpYears || con?.dlpYears ? `${tnd?.dlpYears || con?.dlpYears} Years` : '—'}${tnd ? ` (Exp: ${escapeHtml(tnd.dlpExpiryDate)})` : ''}<br />
+            <strong>Confirmations:</strong> ${votes} citizen(s)
           </div>
-          <div style="margin-top:6px;">
-            <a href="contractors.html">View Contractor Scorecard</a> · <a href="index.html">Verify / Report</a>
+          <div class="btn-group mt-1">
+            ${!['Resolved', 'Disputed'].includes(r.status) ? `<button type="button" class="btn btn-navy btn-sm" data-pop-plus="${escapeHtml(r.ticketId)}">+1 Confirm</button>` : ''}
+            ${reopenOk ? `<button type="button" class="btn btn-danger btn-sm" data-pop-reopen="${escapeHtml(r.ticketId)}">Not Fixed — Re-open</button>` : ''}
+            <button type="button" class="btn btn-outline btn-sm" data-pop-rti="${escapeHtml(r.ticketId)}">Official Brief (PDF)</button>
           </div>
         </div>
       `)
@@ -179,8 +190,10 @@ function renderAll() {
   const repBody = document.getElementById('reports-tbody');
   repBody.innerHTML = reports.map((r) => {
     const sla = evaluateSla(r);
-    const breached = sla.isBreached && !['Resolved', 'Disputed'].includes(r.status);
     const con = scoreMap.get(r.contractorId);
+    const tnd = tenderMap.get(r.tenderId);
+    const reopenOk = isWithinReopenWindow(r);
+    const votes = r.upvotes || r.upvoteCount || 1;
     return `
       <tr>
         <td class="mono"><strong>${escapeHtml(r.ticketId)}</strong><br /><span class="text-small text-muted">${formatCoords(r.lat, r.lng)}</span></td>
@@ -188,15 +201,41 @@ function renderAll() {
         <td>${severityBadgeHtml(r.severity)}</td>
         <td>
           ${statusBadgeHtml(r.status)}
-          ${breached ? '<div class="mt-1"><span class="badge badge-sla-breach">SLA BREACHED — ESCALATED TO WARD OFFICER</span></div>' : ''}
           ${r.isDlpReopen ? '<div class="mt-1"><span class="badge badge-warranty">Re-opened Under Warranty</span></div>' : ''}
+          ${votes >= 3 ? '<div class="mt-1"><span class="badge badge-escalated">Escalated</span></div>' : ''}
         </td>
-        <td><span class="sla-timer ${sla.cssClass}">${escapeHtml(sla.label)}</span></td>
-        <td>${escapeHtml(con ? con.name : 'Unassigned')}<br /><span class="mono text-small text-muted">${escapeHtml(r.tenderId || '—')}</span></td>
-        <td class="num"><strong>${r.upvoteCount || 1}</strong></td>
+        <td>${renderSlaBadgeHtml(r)}</td>
+        <td>
+          ${escapeHtml(con ? con.name : 'Unassigned')}<br />
+          <span class="mono text-small text-muted">Lic: ${escapeHtml(con?.regNo || '—')} · DLP: ${tnd?.dlpYears || con?.dlpYears || '—'}y</span>
+        </td>
+        <td class="num"><strong>${votes}</strong></td>
+        <td class="no-print">
+          <div class="btn-group">
+            ${!['Resolved', 'Disputed'].includes(r.status) ? `<button type="button" class="btn btn-navy btn-sm" data-tbl-plus="${escapeHtml(r.ticketId)}">+1</button>` : ''}
+            ${reopenOk ? `<button type="button" class="btn btn-danger btn-sm" data-tbl-reopen="${escapeHtml(r.ticketId)}">Re-open</button>` : ''}
+            <button type="button" class="btn btn-outline btn-sm" data-tbl-rti="${escapeHtml(r.ticketId)}">Brief (PDF)</button>
+          </div>
+        </td>
       </tr>
     `;
-  }).join('') || '<tr><td colspan="7" class="text-muted">No incidents match the selected filters.</td></tr>';
+  }).join('') || '<tr><td colspan="8" class="text-muted">No incidents match the selected filters.</td></tr>';
+
+  repBody.querySelectorAll('[data-tbl-plus]').forEach((b) => {
+    b.addEventListener('click', async () => {
+      const id = b.getAttribute('data-tbl-plus');
+      const u = await confirmUpvoteDuplicate(id);
+      showToast(`Confirmed ${id}! Upvotes now ${u.upvotes}.`, 'success');
+      appData = await getAllData();
+      renderAll();
+    });
+  });
+  repBody.querySelectorAll('[data-tbl-reopen]').forEach((b) => {
+    b.addEventListener('click', () => openReopenModal(b.getAttribute('data-tbl-reopen')));
+  });
+  repBody.querySelectorAll('[data-tbl-rti]').forEach((b) => {
+    b.addEventListener('click', () => openRtiBriefModal(b.getAttribute('data-tbl-rti')));
+  });
 
   const assetBody = document.getElementById('assets-tbody');
   assetBody.innerHTML = manholes.map((m) => {
@@ -293,4 +332,33 @@ function renderCityJumpAndDirectory() {
   assetLayer = L.layerGroup().addTo(map);
   renderCityJumpAndDirectory();
   renderAll();
+
+  // Wire buttons inside dynamically opened Leaflet popups
+  map.on('popupopen', (ev) => {
+    const el = ev.popup.getElement();
+    if (!el) return;
+    const plus = el.querySelector('[data-pop-plus]');
+    if (plus) {
+      plus.addEventListener('click', async () => {
+        const id = plus.getAttribute('data-pop-plus');
+        const u = await confirmUpvoteDuplicate(id);
+        showToast(`Confirmed ${id}! Upvotes now ${u.upvotes}.`, 'success');
+        appData = await getAllData();
+        renderAll();
+      });
+    }
+    const reop = el.querySelector('[data-pop-reopen]');
+    if (reop) {
+      reop.addEventListener('click', () => openReopenModal(reop.getAttribute('data-pop-reopen')));
+    }
+    const rti = el.querySelector('[data-pop-rti]');
+    if (rti) {
+      rti.addEventListener('click', () => openRtiBriefModal(rti.getAttribute('data-pop-rti')));
+    }
+  });
+
+  window.addEventListener('mg:data-changed', async () => {
+    appData = await getAllData();
+    renderAll();
+  });
 })();

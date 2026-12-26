@@ -29,13 +29,13 @@ import { getSlaDeadlineIso } from './scoring.js';
 import { dispatchCriticalAlert } from './alerts.js';
 
 const STORAGE_KEYS = {
-  reports: 'mg_v3_reports',
-  manholes: 'mg_v3_manholes',
-  contractors: 'mg_v3_contractors',
-  tenders: 'mg_v3_tenders',
-  logs: 'mg_v3_admin_logs',
-  drafts: 'mg_v3_offline_drafts',
-  seq: 'mg_v3_ticket_seq'
+  reports: 'mg_v4_reports',
+  manholes: 'mg_v4_manholes',
+  contractors: 'mg_v4_contractors',
+  tenders: 'mg_v4_tenders',
+  logs: 'mg_v4_admin_logs',
+  drafts: 'mg_v4_offline_drafts',
+  seq: 'mg_v4_ticket_seq'
 };
 
 const IDB_NAME = 'manholeguard_offline_v2';
@@ -235,7 +235,7 @@ export async function uploadMediaWithProgress({ fileOrBlob, path, contentType, o
       path,
       storage: 'skipped-no-storage',
       skipped: true,
-      note: 'Video upload skipped (Firebase Storage / Blaze plan not enabled).'
+      note: 'Video uploads disabled in Spark-plan pilot mode.'
     };
   }
 
@@ -338,7 +338,7 @@ export async function submitCitizenReport(input, onProgress) {
       media.videoDuration = input.video.duration;
       media.videoUrl = null;
       media.videoSkipped = true;
-      media.videoNote = 'Video upload skipped (Firebase Storage is not enabled on this free plan).';
+      media.videoNote = 'Video uploads disabled in Spark-plan pilot mode.';
     } else {
       const res = await uploadMediaWithProgress({
         fileOrBlob: input.video.file,
@@ -367,7 +367,13 @@ export async function submitCitizenReport(input, onProgress) {
     contractorId,
     assignedOfficer: wardInfo.officer,
     isDlpReopen,
+    reopenCount: 0,
+    priority: input.severity === 'Missing Cover' ? 'Critical' : 'Standard',
+    upvotes: 1,
     upvoteCount: 1,
+    photoUrl: media.photoUrl || null,
+    afterPhotoUrl: null,
+    slaPaused: null,
     duplicateReports: [],
     createdAt: nowIso,
     updatedAt: nowIso,
@@ -381,9 +387,10 @@ export async function submitCitizenReport(input, onProgress) {
   // Full report (with Firestore-safe base64 photoUrl) is written to Cloud Firestore;
   // localStorage copy trims very large base64 strings only if needed to avoid browser quota errors.
   const localReport =
-    report.media?.photoUrl && report.media.photoUrl.length > MAX_LOCAL_DATA_URL_LEN
+    report.photoUrl && report.photoUrl.length > MAX_LOCAL_DATA_URL_LEN
       ? {
           ...report,
+          photoUrl: null,
           media: {
             ...report.media,
             photoUrl: null,
@@ -522,17 +529,20 @@ export async function submitContractorRepairProof(ticketId, payload, onProgress)
     }
   }
 
-  target.status = 'Repaired';
+  target.status = payload.nextStatus || 'Ready for Officer Verification';
   target.updatedAt = new Date().toISOString();
+  target.afterPhotoUrl = photoUrl || null;
   target.repairProof = {
     note: payload.note,
     submittedAt: target.updatedAt,
     hasPhoto: Boolean(photoUrl || photoLabel),
     photoLabel,
     photoUrl,
+    afterPhotoUrl: photoUrl,
     hasVideo: Boolean(videoLabel) && !videoSkipped,
     videoLabel,
     videoSkipped,
+    videoNote: videoSkipped ? 'Video uploads disabled in Spark-plan pilot mode.' : null,
     contractorLat: payload.contractorLat,
     contractorLng: payload.contractorLng,
     distanceMeters: payload.distanceMeters,
@@ -745,4 +755,132 @@ export async function syncAllOfflineDrafts() {
 export function resetDemoData() {
   Object.values(STORAGE_KEYS).forEach((k) => localStorage.removeItem(k));
   ensureSeeded();
+}
+
+/**
+ * Duplicate "+1 Confirm" Community Upvote with Auto-Priority Escalation.
+ */
+export async function confirmUpvoteDuplicate(ticketId, note = 'Citizen confirmed hazard via +1 Confirm.') {
+  const reports = readLocal(STORAGE_KEYS.reports, SEED_REPORTS);
+  const target = reports.find((r) => r.ticketId === ticketId);
+  if (!target) throw new Error('Ticket not found.');
+
+  const nextVotes = Math.max(Number(target.upvotes || 0), Number(target.upvoteCount || 1)) + 1;
+  target.upvotes = nextVotes;
+  target.upvoteCount = nextVotes;
+  target.duplicateReports = Array.isArray(target.duplicateReports) ? target.duplicateReports : [];
+  target.duplicateReports.push({ note, timestamp: new Date().toISOString() });
+  if (nextVotes >= 3) {
+    target.priority = 'Critical — Escalated';
+  }
+  target.updatedAt = new Date().toISOString();
+
+  await persistReportUpdate(target);
+  await appendAdminLog({
+    actorRole: 'Citizen (+1 Confirm)',
+    action: nextVotes >= 3 ? 'UPVOTE_PRIORITY_ESCALATED' : 'UPVOTE_CONFIRMED',
+    ticketId,
+    details: `Community confirmations now ${nextVotes}. Priority: ${target.priority || 'Standard'}.`
+  });
+  return target;
+}
+
+/**
+ * 7-Day Citizen "Not Fixed — Re-open Ticket" Challenge Loop.
+ * Attaches fresh base64 photo, increments contractor DLP re-open count, logs audit entry.
+ */
+export async function reopenResolvedTicket(ticketId, { note, photo }) {
+  const reports = readLocal(STORAGE_KEYS.reports, SEED_REPORTS);
+  const target = reports.find((r) => r.ticketId === ticketId);
+  if (!target) throw new Error('Ticket not found.');
+
+  let reopenPhotoUrl = null;
+  if (photo) {
+    const res = await uploadMediaWithProgress({
+      fileOrBlob: photo.blob || null,
+      path: `reopens/${ticketId}/${photo.fileName}`,
+      contentType: photo.contentType || 'image/jpeg'
+    });
+    reopenPhotoUrl = res?.url || (photo.dataUrl ? await ensureFirestoreSafeDataUrl(photo.dataUrl) : null);
+  }
+
+  target.status = 'Open';
+  target.isDlpReopen = true;
+  target.reopenCount = Number(target.reopenCount || 0) + 1;
+  target.priority = 'Critical — Re-opened';
+  target.resolvedAt = null;
+  target.slaPaused = null;
+  target.updatedAt = new Date().toISOString();
+  target.reopenHistory = Array.isArray(target.reopenHistory) ? target.reopenHistory : [];
+  target.reopenHistory.unshift({
+    timestamp: target.updatedAt,
+    note: String(note || 'Citizen reported hazard still persists.').trim(),
+    photoUrl: reopenPhotoUrl
+  });
+  if (reopenPhotoUrl) {
+    target.reopenPhotoUrl = reopenPhotoUrl;
+  }
+
+  await persistReportUpdate(target);
+  await appendAdminLog({
+    actorRole: 'Citizen (Re-open Challenge)',
+    action: 'CITIZEN_REOPEN_CHALLENGE',
+    ticketId,
+    details: `Ticket challenged within 7-day window (DLP Re-open #${target.reopenCount}). Note: ${note || 'Not fixed.'}`
+  });
+
+  await dispatchCriticalAlert({
+    eventType: 'CITIZEN_REOPEN_CHALLENGE',
+    report: target,
+    note: `Resolved ticket challenged by citizen (DLP re-open #${target.reopenCount}).`
+  });
+  return target;
+}
+
+/**
+ * Supervised SLA Pause (Admin only) with Mandatory Reason Code.
+ */
+export async function pauseTicketSla(ticketId, { reason, details = '', actorName = 'Municipal Admin' }) {
+  const validReason = String(reason || '').trim();
+  if (!validReason) throw new Error('Mandatory SLA pause reason code is required.');
+
+  const reports = readLocal(STORAGE_KEYS.reports, SEED_REPORTS);
+  const target = reports.find((r) => r.ticketId === ticketId);
+  if (!target) throw new Error('Ticket not found.');
+
+  target.slaPaused = {
+    reason: validReason,
+    details: String(details || '').trim(),
+    pausedBy: actorName,
+    pausedAt: new Date().toISOString()
+  };
+  target.updatedAt = target.slaPaused.pausedAt;
+
+  await persistReportUpdate(target);
+  await appendAdminLog({
+    actorRole: actorName,
+    action: 'SLA_PAUSED',
+    ticketId,
+    details: `Reason: ${validReason}${details ? ` — ${details}` : ''}`
+  });
+  return target;
+}
+
+export async function resumeTicketSla(ticketId, actorName = 'Municipal Admin') {
+  const reports = readLocal(STORAGE_KEYS.reports, SEED_REPORTS);
+  const target = reports.find((r) => r.ticketId === ticketId);
+  if (!target) throw new Error('Ticket not found.');
+
+  const prevReason = target.slaPaused?.reason || 'Previous Hold';
+  target.slaPaused = null;
+  target.updatedAt = new Date().toISOString();
+
+  await persistReportUpdate(target);
+  await appendAdminLog({
+    actorRole: actorName,
+    action: 'SLA_RESUMED',
+    ticketId,
+    details: `SLA timer resumed (cleared hold: ${prevReason}).`
+  });
+  return target;
 }

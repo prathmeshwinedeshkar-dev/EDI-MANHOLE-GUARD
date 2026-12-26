@@ -6,6 +6,7 @@ import {
   getAllData,
   submitCitizenReport,
   submitCitizenVerification,
+  confirmUpvoteDuplicate,
   saveOfflineDraft
 } from './data-service.js';
 import {
@@ -24,12 +25,16 @@ import {
   validateVideoFile,
   formatBytes
 } from './media-utils.js';
-import { evaluateSla, formatINR, renderStarsText } from './scoring.js';
+import { evaluateSla, isWithinReopenWindow, formatINR, renderStarsText } from './scoring.js';
 import {
   initChrome,
   escapeHtml,
   statusBadgeHtml,
   severityBadgeHtml,
+  renderSlaBadgeHtml,
+  renderBeforeAfterHtml,
+  openRtiBriefModal,
+  openReopenModal,
   formatDateTime,
   showToast,
   openModal
@@ -55,8 +60,8 @@ async function loadState() {
 function renderKpis() {
   const reports = appData.reports;
   const openCount = reports.filter((r) => ['Open', 'Assigned', 'Under Repair'].includes(r.status)).length;
-  const breachedCount = reports.filter((r) => !['Resolved', 'Disputed'].includes(r.status) && evaluateSla(r).isBreached).length;
-  const pendingVerify = reports.filter((r) => r.status === 'Repaired').length;
+  const breachedCount = reports.filter((r) => !['Resolved', 'Disputed'].includes(r.status) && !evaluateSla(r).isPaused && evaluateSla(r).isBreached).length;
+  const pendingVerify = reports.filter((r) => r.status === 'Repaired' || r.status === 'Ready for Officer Verification').length;
   const resolvedCount = reports.filter((r) => r.status === 'Resolved').length;
 
   document.getElementById('kpi-open').textContent = openCount;
@@ -68,7 +73,7 @@ function renderKpis() {
 
 function renderPendingVerifyList() {
   const container = document.getElementById('pending-verify-list');
-  const pending = appData.reports.filter((r) => r.status === 'Repaired');
+  const pending = appData.reports.filter((r) => r.status === 'Repaired' || r.status === 'Ready for Officer Verification');
   if (!pending.length) {
     container.innerHTML = '<p class="text-muted mb-0">No repairs are currently awaiting citizen verification.</p>';
     return;
@@ -169,9 +174,12 @@ function evaluateGeoPrechecks(lat, lng) {
   if (dup) {
     html.push(`
       <div class="callout warning">
-        <strong>20m Duplicate Cluster Detected (${dup.distanceMeters}m away)</strong><br />
-        Active ticket <span class="mono">${escapeHtml(dup.report.ticketId)}</span> (${escapeHtml(dup.report.severity)}, ${escapeHtml(dup.report.status)}) already exists here with <strong>${dup.report.upvoteCount} citizen report(s)</strong>.
-        Submitting now will automatically <strong>merge &amp; upvote</strong> this master ticket instead of creating a duplicate.
+        <strong>This hazard is already reported (Ticket #${escapeHtml(dup.report.ticketId)}) — ${dup.distanceMeters}m away</strong><br />
+        Severity: <strong>${escapeHtml(dup.report.severity)}</strong> · Status: ${statusBadgeHtml(dup.report.status)} · Confirmations: <strong>${dup.report.upvotes || dup.report.upvoteCount || 1}</strong><br />
+        <div class="btn-group mt-1">
+          <button type="button" class="btn btn-navy btn-sm" id="btn-dup-plus-one" data-plus-id="${escapeHtml(dup.report.ticketId)}">+1 Confirm to Boost Urgency</button>
+          <button type="button" class="btn btn-outline btn-sm" id="btn-dup-view" data-view-id="${escapeHtml(dup.report.ticketId)}">View Existing Ticket</button>
+        </div>
       </div>
     `);
   }
@@ -193,6 +201,27 @@ function evaluateGeoPrechecks(lat, lng) {
   }
 
   area.innerHTML = html.join('');
+
+  const plusBtn = area.querySelector('#btn-dup-plus-one');
+  if (plusBtn) {
+    plusBtn.addEventListener('click', async () => {
+      const id = plusBtn.getAttribute('data-plus-id');
+      const updated = await confirmUpvoteDuplicate(id, 'Citizen tapped +1 Confirm via 25m duplicate check.');
+      showToast(`Confirmed ${id}! Upvotes now ${updated.upvotes}. Priority: ${updated.priority || 'Standard'}.`, 'success', 4800);
+      await loadState();
+      document.getElementById('lookup-id').value = id;
+      renderTicketLookup(id);
+      evaluateGeoPrechecks(lat, lng);
+    });
+  }
+  const viewBtn = area.querySelector('#btn-dup-view');
+  if (viewBtn) {
+    viewBtn.addEventListener('click', () => {
+      const id = viewBtn.getAttribute('data-view-id');
+      document.getElementById('lookup-id').value = id;
+      renderTicketLookup(id);
+    });
+  }
 }
 
 // Media handlers
@@ -459,7 +488,7 @@ function renderTicketLookup(ticketId) {
   const tnd = appData.tenders.find((t) => t.id === r.tenderId);
 
   let verifyBlock = '';
-  if (r.status === 'Repaired') {
+  if (r.status === 'Repaired' || r.status === 'Ready for Officer Verification') {
     verifyBlock = `
       <div style="margin-top:1rem; padding:0.9rem; background:#F5F3FF; border:1px solid #C4B5FD; border-radius:6px;">
         <h4 style="color:#4C1D95; margin-bottom:0.35rem;">Citizen Post-Repair Verification</h4>
@@ -492,6 +521,9 @@ function renderTicketLookup(ticketId) {
     `;
   }
 
+  const reopenEligible = isWithinReopenWindow(r);
+  const upvotes = r.upvotes || r.upvoteCount || 1;
+
   box.innerHTML = `
     <div style="border-top:1px solid var(--border-light); padding-top:0.85rem;">
       <div class="flex-between mb-1">
@@ -500,23 +532,45 @@ function renderTicketLookup(ticketId) {
       </div>
       <div class="mb-1" style="display:flex; flex-wrap:wrap; gap:0.35rem;">
         ${severityBadgeHtml(r.severity)}
-        ${sla.isBreached && !['Resolved', 'Disputed'].includes(r.status) ? '<span class="badge badge-sla-breach">SLA BREACHED — ESCALATED</span>' : `<span class="sla-timer ${sla.cssClass}">${escapeHtml(sla.label)}</span>`}
+        ${renderSlaBadgeHtml(r)}
         ${r.isDlpReopen ? '<span class="badge badge-warranty">Re-opened Under Warranty</span>' : ''}
+        ${upvotes >= 3 ? `<span class="badge badge-escalated">${upvotes} Upvotes — Escalated</span>` : ''}
       </div>
       <dl class="kv-list mt-1">
         <dt>Location</dt><dd>${escapeHtml(r.landmark)} (${escapeHtml(r.ward)})</dd>
         <dt>Coordinates</dt><dd class="mono">${formatCoords(r.lat, r.lng)}</dd>
-        <dt>Cluster Upvotes</dt><dd><strong>${r.upvoteCount || 1}</strong> citizen report(s)</dd>
-        <dt>Manhole / Tender</dt><dd class="mono">${escapeHtml(r.manholeId || '—')} / ${escapeHtml(r.tenderId || '—')}</dd>
-        <dt>Assigned Contractor</dt><dd>${escapeHtml(con ? con.name : 'Pending Assignment')}</dd>
-        ${tnd ? `<dt>Contract Value</dt><dd>${formatINR(tnd.contractValueINR)} (DLP: ${escapeHtml(tnd.dlpExpiryDate)})</dd>` : ''}
-        <dt>Evidence Attached</dt><dd>${r.media?.hasPhoto ? `Photo (${escapeHtml(r.media.photoLabel || 'yes')})` : 'None'}${r.media?.hasVideo ? ` · Video (${escapeHtml(r.media.videoLabel || 'yes')})` : ''}</dd>
+        <dt>Community Upvotes</dt><dd><strong>${upvotes}</strong> confirmation(s)</dd>
+        <dt>Assigned Engineer</dt><dd>${escapeHtml(tnd?.engineerInCharge || r.assignedOfficer || 'Ward Officer Role')}</dd>
+        <dt>Contractor / License</dt><dd>${escapeHtml(con ? con.name : 'Pending Assignment')}<br /><span class="mono text-small text-muted">${escapeHtml(con?.regNo || '—')}</span></dd>
+        <dt>Contract Tenure</dt><dd>${escapeHtml(con?.contractTenure || (tnd ? `${tnd.startDate} to ${tnd.dlpExpiryDate}` : '—'))}</dd>
+        <dt>Promised DLP / Warranty</dt><dd>${tnd?.dlpYears || con?.dlpYears ? `${tnd?.dlpYears || con?.dlpYears} Years` : '—'}${tnd ? ` (Expiry: ${escapeHtml(tnd.dlpExpiryDate)})` : ''}</dd>
+        ${tnd ? `<dt>Contract Value</dt><dd>${formatINR(tnd.contractValueINR)}</dd>` : ''}
       </dl>
+      ${renderBeforeAfterHtml(r)}
+      <div class="btn-group mt-2">
+        ${!['Resolved', 'Disputed'].includes(r.status) ? `<button type="button" class="btn btn-navy btn-sm" id="btn-lk-plus-one">+1 Confirm</button>` : ''}
+        ${reopenEligible ? `<button type="button" class="btn btn-danger btn-sm" id="btn-lk-reopen">Not Fixed — Re-open Ticket</button>` : ''}
+        <button type="button" class="btn btn-outline btn-sm" id="btn-lk-rti">Download Official Brief (PDF/Print)</button>
+      </div>
       ${verifyBlock}
     </div>
   `;
 
-  if (r.status === 'Repaired') {
+  const plusLk = document.getElementById('btn-lk-plus-one');
+  if (plusLk) {
+    plusLk.addEventListener('click', async () => {
+      const updated = await confirmUpvoteDuplicate(r.ticketId);
+      showToast(`Confirmed ${r.ticketId}! Upvotes now ${updated.upvotes}.`, 'success');
+      await loadState();
+    });
+  }
+  const reopenLk = document.getElementById('btn-lk-reopen');
+  if (reopenLk) {
+    reopenLk.addEventListener('click', () => openReopenModal(r.ticketId));
+  }
+  document.getElementById('btn-lk-rti').addEventListener('click', () => openRtiBriefModal(r.ticketId));
+
+  if (r.status === 'Repaired' || r.status === 'Ready for Officer Verification') {
     let selectedStar = 5;
     box.querySelectorAll('[data-star]').forEach((btn) => {
       btn.addEventListener('click', () => {

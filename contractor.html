@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ManholeGuard™ v2.0 — Ward-Scoped Contractor Portal</title>
+  <link rel="manifest" href="manifest.json" />
+  <meta name="theme-color" content="#0B2545" />
+  <link rel="stylesheet" href="css/styles.css" />
+</head>
+<body>
+  <div id="site-chrome-header"></div>
+
+  <main id="main-content">
+    <div class="container">
+      <!-- Ward-Scoped Contractor Login Gate -->
+      <section id="con-auth-gate" class="card" style="max-width:560px; margin:1.75rem auto;">
+        <div class="eyebrow">Tier 2 RBAC · Ward-Scoped Access</div>
+        <h1 style="font-size:1.5rem;" data-i18n="contractorPortalTitle">Ward-Scoped Contractor Portal</h1>
+        <p class="text-small text-muted" data-i18n="contractorPortalDesc">Log in with your ward-assigned contractor ID to view and act ONLY on tickets within your assigned area, upload geotagged After-Repair proof, and monitor DLP warranty re-opens.</p>
+
+        <form id="con-login-form" class="mt-2">
+          <div class="form-group">
+            <label class="form-label" for="con-login-id">Contractor ID</label>
+            <input type="text" id="con-login-id" class="form-control mono" placeholder="CON-01" required />
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="con-login-pass">Password</label>
+            <input type="password" id="con-login-pass" class="form-control" placeholder="Enter ward contractor password" required />
+          </div>
+          <div id="con-auth-error" class="form-error mb-1" role="alert"></div>
+          <button type="submit" class="btn btn-navy">Sign In to Ward Portal</button>
+        </form>
+
+        <div class="callout info mt-2 mb-0 text-small">
+          <strong>Demo Ward-Scoped Credentials (Click to autofill):</strong>
+          <div class="btn-group mt-1">
+            <button type="button" class="btn btn-outline btn-sm" data-demo-con="CON-01" data-demo-pass="KND@2026">Ward 1: Kondhwa (CON-01)</button>
+            <button type="button" class="btn btn-outline btn-sm" data-demo-con="CON-02" data-demo-pass="SHV@2026">Ward 2: Shivajinagar (CON-02)</button>
+            <button type="button" class="btn btn-outline btn-sm" data-demo-con="CON-05" data-demo-pass="BBW@2026">Ward 3: Bibwewadi (CON-05)</button>
+          </div>
+          <div class="mt-1">Need to inspect other wards? <a href="map.html"><strong>Open Public Map (no login required)</strong></a>.</div>
+        </div>
+      </section>
+
+      <!-- Authenticated Contractor Workspace -->
+      <div id="con-portal-shell" style="display:none;">
+        <section class="page-header">
+          <div>
+            <div class="eyebrow">Signed In · Ward Scope: <strong id="cp-ward-badge">—</strong></div>
+            <h1 id="cp-contractor-name">Contractor Workspace</h1>
+            <p class="text-small text-muted" id="cp-contractor-meta">—</p>
+          </div>
+          <div class="btn-group no-print">
+            <a href="map.html" class="btn btn-outline">View Other Wards on Public Map</a>
+            <a href="contractors.html" class="btn btn-outline">Public Leaderboard</a>
+            <button type="button" class="btn btn-navy" id="btn-cp-logout">Sign Out</button>
+          </div>
+        </section>
+
+        <!-- Contractor Live KPIs -->
+        <section class="kpi-grid">
+          <div class="kpi-card info">
+            <div class="kpi-label">Ward Tickets Assigned</div>
+            <div class="kpi-value" id="cp-kpi-open">—</div>
+            <div class="kpi-sub">Actionable in your assigned ward</div>
+          </div>
+          <div class="kpi-card danger">
+            <div class="kpi-label">DLP Warranty Re-opens</div>
+            <div class="kpi-value" id="cp-kpi-dlp">—</div>
+            <div class="kpi-sub">Failed/challenged within warranty</div>
+          </div>
+          <div class="kpi-card success">
+            <div class="kpi-label">Composite Trust Score</div>
+            <div class="kpi-value" id="cp-kpi-score">—</div>
+            <div class="kpi-sub" id="cp-kpi-stars">Live rating</div>
+          </div>
+          <div class="kpi-card warning">
+            <div class="kpi-label">Tender Eligibility Status</div>
+            <div class="kpi-value" style="font-size:1.1rem; line-height:1.3;" id="cp-kpi-elig">—</div>
+            <div class="kpi-sub">Updates live on closures &amp; re-opens</div>
+          </div>
+        </section>
+
+        <div class="callout info text-small mb-2">
+          <strong>Ward Scope Isolation:</strong> You can view and update <strong>ONLY</strong> tickets belonging to <strong id="cp-scope-text">your assigned ward</strong>. To view hazards across Pune and other Indian cities without switching accounts, visit the <a href="map.html"><strong>open Public Map</strong></a>. Photos are saved directly as base64 Data URLs in Firestore (Spark-plan free mode).
+        </div>
+
+        <section class="card">
+          <div class="card-header">
+            <h2>Assigned Ward Work Orders</h2>
+            <span class="badge badge-navy" id="cp-ticket-count">0 tickets</span>
+          </div>
+          <div id="cp-tickets-list"></div>
+        </section>
+      </div>
+    </div>
+  </main>
+
+  <!-- Repair Completed (After) Photo Modal -->
+  <div id="cp-repair-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-hidden="true">
+    <div class="modal-dialog">
+      <div class="modal-head">
+        <h3>Upload &ldquo;Repair Completed (After)&rdquo; Proof</h3>
+        <button type="button" class="modal-close" data-close-modal="cp-repair-modal" aria-label="Close">&times;</button>
+      </div>
+      <form id="cp-repair-form">
+        <div class="modal-body">
+          <input type="hidden" id="cp-rep-ticket-id" />
+          <div id="cp-rep-info" class="callout info text-small mb-2"></div>
+
+          <div class="form-group">
+            <span class="form-label">GPS Proximity Check (~100m of Complaint Pin)</span>
+            <div class="btn-group mb-1">
+              <button type="button" class="btn btn-primary btn-sm" id="btn-cp-gps">Check Device GPS</button>
+              <label style="display:inline-flex; align-items:center; gap:0.35rem; font-size:0.84rem; font-weight:600; cursor:pointer;">
+                <input type="checkbox" id="cp-chk-override" />
+                Desktop Override (flag unverified GPS)
+              </label>
+            </div>
+            <div id="cp-gps-status" class="text-small text-muted">Checks whether your current GPS is within 100 meters of the original hazard pin.</div>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="cp-rep-note">Repair Completion Summary <span class="required-star">*</span></label>
+            <textarea id="cp-rep-note" class="form-control" rows="3" required placeholder="e.g., Installed new EN 124 D400 hinged cover, sealed collar ring with M40 mortar."></textarea>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="cp-rep-photo">After-Repair Photo (Compressed Base64 in Firestore) <span class="required-star">*</span></label>
+            <div class="upload-box">
+              <input type="file" id="cp-rep-photo" accept="image/jpeg,image/png,image/webp" required />
+              <div id="cp-rep-photo-meta" class="text-small text-muted mt-1">Target ~100–200 KB · Saved directly under <code>afterPhotoUrl</code></div>
+            </div>
+            <div class="text-small text-muted mt-1"><em>Video uploads disabled in Spark-plan pilot mode.</em></div>
+          </div>
+
+          <div id="cp-rep-error" class="form-error" role="alert"></div>
+        </div>
+        <div class="modal-foot">
+          <button type="button" class="btn btn-outline" data-close-modal="cp-repair-modal">Cancel</button>
+          <button type="submit" class="btn btn-success">Mark Ready for Officer Verification</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div id="site-chrome-footer"></div>
+
+  <script type="module" src="js/page-contractor.js"></script>
+</body>
+</html>

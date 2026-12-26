@@ -91,7 +91,7 @@ function renderLeaderboard() {
           <div>
             <div class="text-small text-muted">Rank #${idx + 1} · <span class="mono">${escapeHtml(c.regNo)}</span></div>
             <h3 style="margin:0.15rem 0;">${escapeHtml(c.name)}</h3>
-            <div class="text-small text-muted">Ward Focus: ${escapeHtml(c.wardFocus)} · Engineer: ${escapeHtml(c.engineerInCharge)}</div>
+            <div class="text-small text-muted">License: <span class="mono">${escapeHtml(c.regNo)}</span> · Tenure: ${escapeHtml(c.contractTenure || '—')} · Promised DLP: <strong>${c.dlpYears || 3} yrs</strong></div>
           </div>
           <div style="text-align:right; flex-shrink:0;">
             <div class="tabular" style="font-size:1.65rem; font-weight:700; color:var(--navy); line-height:1;">${m.score.toFixed(1)}<span style="font-size:0.9rem; color:var(--text-muted);"> / 5.0</span></div>

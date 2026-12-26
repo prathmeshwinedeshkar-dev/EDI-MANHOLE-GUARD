@@ -7,8 +7,8 @@
  * - OpenStreetMap Nominatim Reverse Geocoding with graceful offline fallback
  */
 
-export const DUPLICATE_RADIUS_METERS = 20;
-export const REPAIR_PROOF_RADIUS_METERS = 50;
+export const DUPLICATE_RADIUS_METERS = 25;
+export const REPAIR_PROOF_RADIUS_METERS = 100;
 export const MANHOLE_MATCH_RADIUS_METERS = 35;
 
 export const INDIA_CENTER = { lat: 22.5937, lng: 78.9629, zoom: 5 };
@@ -249,7 +249,7 @@ export function getWardInfo(wardName) {
 }
 
 export function findDuplicateReport(lat, lng, reports, radiusMeters = DUPLICATE_RADIUS_METERS) {
-  const activeStatuses = new Set(['Open', 'Assigned', 'Under Repair', 'Repaired']);
+  const activeStatuses = new Set(['Open', 'Assigned', 'Under Repair', 'Repaired', 'Ready for Officer Verification']);
   let bestMatch = null;
   let bestDist = Infinity;
 

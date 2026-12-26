@@ -25,20 +25,52 @@ export function getSlaDeadlineIso(createdAtIso, severity) {
   return new Date(created + hours * 3600 * 1000).toISOString();
 }
 
+export const SLA_PAUSE_REASONS = [
+  'Utility NOC Pending',
+  'Active Flooding',
+  'Traffic Police Clearance',
+  'Other — Specify'
+];
+
+export const REOPEN_WINDOW_DAYS = 7;
+
+export function isWithinReopenWindow(report, now = new Date()) {
+  if (report.status !== 'Resolved') return false;
+  const closedTs = new Date(report.resolvedAt || report.updatedAt || report.createdAt).getTime();
+  if (Number.isNaN(closedTs)) return false;
+  return (now.getTime() - closedTs) <= REOPEN_WINDOW_DAYS * 86400 * 1000;
+}
+
 /**
- * Compute live SLA state for a report.
+ * Compute live SLA state for a report (respecting Supervised SLA Pause).
  */
 export function evaluateSla(report, now = new Date()) {
   const deadline = new Date(report.slaDeadline || getSlaDeadlineIso(report.createdAt, report.severity));
   const resolvedLike = report.status === 'Resolved' || report.status === 'Disputed';
 
+  if (report.slaPaused && !resolvedLike) {
+    return {
+      isBreached: false,
+      isPaused: true,
+      pauseReason: report.slaPaused.reason || 'Paused by Officer',
+      label: `SLA PAUSED (${report.slaPaused.reason || 'Officer Hold'})`,
+      remainingMs: deadline.getTime() - now.getTime(),
+      breachHours: 0,
+      cssClass: 'sla-paused',
+      deadlineIso: deadline.toISOString()
+    };
+  }
+
   if (resolvedLike) {
     const closedAt = report.resolvedAt ? new Date(report.resolvedAt) : now;
     const onTime = closedAt.getTime() <= deadline.getTime();
+    const breachHours = onTime ? 0 : Math.round(((closedAt.getTime() - deadline.getTime()) / 3600000) * 10) / 10;
     return {
       isBreached: !onTime,
-      label: onTime ? 'Closed On-Time' : 'Closed Late',
+      isPaused: false,
+      label: onTime ? 'Closed On-Time' : `Closed Late (+${breachHours}h)`,
       remainingMs: deadline.getTime() - closedAt.getTime(),
+      breachHours,
       cssClass: onTime ? 'sla-ok' : 'sla-breach',
       deadlineIso: deadline.toISOString()
     };
@@ -49,8 +81,10 @@ export function evaluateSla(report, now = new Date()) {
     const overdueHrs = Math.abs(remainingMs) / 3600000;
     return {
       isBreached: true,
+      isPaused: false,
       label: `BREACHED (+${formatDurationHours(overdueHrs)})`,
       remainingMs,
+      breachHours: Math.round(overdueHrs * 10) / 10,
       cssClass: 'sla-breach',
       deadlineIso: deadline.toISOString()
     };
@@ -59,8 +93,10 @@ export function evaluateSla(report, now = new Date()) {
   const remHrs = remainingMs / 3600000;
   return {
     isBreached: false,
+    isPaused: false,
     label: `${formatDurationHours(remHrs)} left`,
     remainingMs,
+    breachHours: 0,
     cssClass: remHrs <= 6 ? 'sla-warn' : 'sla-ok',
     deadlineIso: deadline.toISOString()
   };
@@ -104,10 +140,10 @@ export function computeContractorScorecard(contractor, reports = []) {
 
   for (const r of assigned) {
     const sla = evaluateSla(r);
-    if (r.status === 'Resolved' || r.status === 'Repaired') {
+    if (r.status === 'Resolved' || r.status === 'Repaired' || r.status === 'Ready for Officer Verification') {
       liveCompleted++;
       if (!sla.isBreached) liveOnTime++;
-    } else if (r.status !== 'Disputed' && sla.isBreached) {
+    } else if (r.status !== 'Disputed' && !sla.isPaused && sla.isBreached) {
       activeBreaches++;
     }
 
@@ -117,7 +153,7 @@ export function computeContractorScorecard(contractor, reports = []) {
     }
 
     if (r.isDlpReopen) {
-      liveDlpFailures++;
+      liveDlpFailures += Math.max(1, Number(r.reopenCount || 1));
     }
 
     if (r.repairProof) {

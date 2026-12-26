@@ -25,6 +25,10 @@ export const SEED_CONTRACTORS = [
     id: 'CON-01',
     name: 'Sample Vendor A — Ductile Iron Works [DEMO]',
     regNo: 'DEMO-PMC-CL1-001',
+    assignedWard: 'Kondhwa',
+    portalLoginId: 'CON-01',
+    contractTenure: '2025-02-01 to 2028-01-31',
+    dlpYears: 3,
     wardFocus: 'Pune — Kondhwa & Bibwewadi',
     contactEmail: 'sample-vendor-a@example.invalid',
     phone: 'Not listed (demo record)',
@@ -42,6 +46,10 @@ export const SEED_CONTRACTORS = [
     id: 'CON-02',
     name: 'Sample Vendor B — Urban Drain Systems [DEMO]',
     regNo: 'DEMO-PMC-CL1-002',
+    assignedWard: 'Shivajinagar',
+    portalLoginId: 'CON-02',
+    contractTenure: '2025-01-10 to 2028-01-09',
+    dlpYears: 3,
     wardFocus: 'Pune — Shivajinagar & Kothrud',
     contactEmail: 'sample-vendor-b@example.invalid',
     phone: 'Not listed (demo record)',
@@ -59,6 +67,10 @@ export const SEED_CONTRACTORS = [
     id: 'CON-03',
     name: 'Sample Vendor C — Utility Corridor Crew [DEMO]',
     regNo: 'DEMO-PMC-CL2-003',
+    assignedWard: 'Shivajinagar',
+    portalLoginId: 'CON-03',
+    contractTenure: '2024-06-01 to 2027-05-31',
+    dlpYears: 3,
     wardFocus: 'Pune — Shivajinagar & Mumbai Hub',
     contactEmail: 'sample-vendor-c@example.invalid',
     phone: 'Not listed (demo record)',
@@ -76,6 +88,10 @@ export const SEED_CONTRACTORS = [
     id: 'CON-04',
     name: 'Sample Vendor D — Civil Maintenance [DEMO]',
     regNo: 'DEMO-PMC-CL2-004',
+    assignedWard: 'Kothrud',
+    portalLoginId: 'CON-04',
+    contractTenure: '2024-03-01 to 2027-02-28',
+    dlpYears: 3,
     wardFocus: 'Pune — Kothrud & Delhi Hub',
     contactEmail: 'sample-vendor-d@example.invalid',
     phone: 'Not listed (demo record)',
@@ -93,6 +109,10 @@ export const SEED_CONTRACTORS = [
     id: 'CON-05',
     name: 'Sample Vendor E — Stormwater Contractors [DEMO]',
     regNo: 'DEMO-PMC-CL2-005',
+    assignedWard: 'Bibwewadi',
+    portalLoginId: 'CON-05',
+    contractTenure: '2024-06-15 to 2027-06-14',
+    dlpYears: 3,
     wardFocus: 'Pune — Bibwewadi',
     contactEmail: 'sample-vendor-e@example.invalid',
     phone: 'Not listed (demo record)',
@@ -110,6 +130,10 @@ export const SEED_CONTRACTORS = [
     id: 'CON-06',
     name: 'Sample Vendor F — General Drain Works [DEMO]',
     regNo: 'DEMO-PMC-CL3-006',
+    assignedWard: 'Kondhwa',
+    portalLoginId: 'CON-06',
+    contractTenure: '2023-05-01 to 2026-04-30',
+    dlpYears: 3,
     wardFocus: 'Pune — Kondhwa',
     contactEmail: 'sample-vendor-f@example.invalid',
     phone: 'Not listed (demo record)',
@@ -135,6 +159,7 @@ export const SEED_TENDERS = [
     contractValueINR: 18500000,
     startDate: '2025-02-01',
     dlpExpiryDate: '2028-01-31',
+    dlpYears: 3,
     status: 'Active DLP'
   },
   {
@@ -146,6 +171,7 @@ export const SEED_TENDERS = [
     contractValueINR: 9400000,
     startDate: '2024-06-15',
     dlpExpiryDate: '2027-06-14',
+    dlpYears: 3,
     status: 'Active DLP'
   },
   {
@@ -157,6 +183,7 @@ export const SEED_TENDERS = [
     contractValueINR: 24200000,
     startDate: '2025-01-10',
     dlpExpiryDate: '2028-01-09',
+    dlpYears: 3,
     status: 'Active DLP'
   },
   {
@@ -168,6 +195,7 @@ export const SEED_TENDERS = [
     contractValueINR: 11800000,
     startDate: '2024-03-01',
     dlpExpiryDate: '2027-02-28',
+    dlpYears: 3,
     status: 'Active DLP'
   },
   {
@@ -179,6 +207,7 @@ export const SEED_TENDERS = [
     contractValueINR: 6200000,
     startDate: '2023-05-01',
     dlpExpiryDate: '2026-04-30',
+    dlpYears: 3,
     status: 'DLP Expired'
   }
 ];

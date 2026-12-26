@@ -33,12 +33,50 @@
         </form>
 
         <div class="callout info mt-2 mb-0 text-small">
-          <strong>Demo Ward-Scoped Credentials (Click to autofill):</strong>
-          <div class="btn-group mt-1">
-            <button type="button" class="btn btn-outline btn-sm" data-demo-con="CON-01" data-demo-pass="KND@2026">Ward 1: Kondhwa (CON-01)</button>
-            <button type="button" class="btn btn-outline btn-sm" data-demo-con="CON-02" data-demo-pass="SHV@2026">Ward 2: Shivajinagar (CON-02)</button>
-            <button type="button" class="btn btn-outline btn-sm" data-demo-con="CON-05" data-demo-pass="BBW@2026">Ward 3: Bibwewadi (CON-05)</button>
-          </div>
+          <strong>Pilot Demo Credentials <span class="badge badge-navy">Illustrative Pilot Dataset</span></strong>
+          <div class="text-muted">Use any ward-scoped contractor account below (click <strong>Fill Credentials</strong> to populate in one click):</div>
+          <table class="demo-cred-table">
+            <thead>
+              <tr>
+                <th>Firm &amp; Assigned Ward</th>
+                <th>Login ID</th>
+                <th>Password</th>
+                <th>Action</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>Sahyadri InfraBuild Pvt. Ltd.</strong><br /><span class="text-muted">Kondhwa Budruk (Ward 39) · 5-Yr DLP</span></td>
+                <td class="mono">CON-01</td>
+                <td class="mono">KND@2026</td>
+                <td><button type="button" class="btn btn-outline btn-sm" data-demo-con="CON-01" data-demo-pass="KND@2026">Fill Credentials</button></td>
+              </tr>
+              <tr>
+                <td><strong>Deccan Civic Engineering Works</strong><br /><span class="text-muted">Shivajinagar (Ward 14) · 10-Yr DLP</span></td>
+                <td class="mono">CON-02</td>
+                <td class="mono">SHV@2026</td>
+                <td><button type="button" class="btn btn-outline btn-sm" data-demo-con="CON-02" data-demo-pass="SHV@2026">Fill Credentials</button></td>
+              </tr>
+              <tr>
+                <td><strong>Peshwa Roadlines &amp; Drainage Co.</strong><br /><span class="text-muted">Bibwewadi (Ward 37) · 5-Yr DLP</span></td>
+                <td class="mono">CON-03</td>
+                <td class="mono">BBW@2026</td>
+                <td><button type="button" class="btn btn-outline btn-sm" data-demo-con="CON-03" data-demo-pass="BBW@2026">Fill Credentials</button></td>
+              </tr>
+              <tr>
+                <td><strong>Godavari Urban Utilities LLP</strong><br /><span class="text-muted">Hadapsar (Ward 24) · 10-Yr DLP</span></td>
+                <td class="mono">CON-04</td>
+                <td class="mono">HDP@2026</td>
+                <td><button type="button" class="btn btn-outline btn-sm" data-demo-con="CON-04" data-demo-pass="HDP@2026">Fill Credentials</button></td>
+              </tr>
+              <tr>
+                <td><strong>Maratha InfraTech Contractors</strong><br /><span class="text-muted">Katraj (Ward 40) · 5-Yr DLP</span></td>
+                <td class="mono">CON-05</td>
+                <td class="mono">KTJ@2026</td>
+                <td><button type="button" class="btn btn-outline btn-sm" data-demo-con="CON-05" data-demo-pass="KTJ@2026">Fill Credentials</button></td>
+              </tr>
+            </tbody>
+          </table>
           <div class="mt-1">Need to inspect other wards? <a href="map.html"><strong>Open Public Map (no login required)</strong></a>.</div>
         </div>
       </section>
@@ -131,8 +169,18 @@
             <div class="upload-box">
               <input type="file" id="cp-rep-photo" accept="image/jpeg,image/png,image/webp" required />
               <div id="cp-rep-photo-meta" class="text-small text-muted mt-1">Target ~100–200 KB · Saved directly under <code>afterPhotoUrl</code></div>
+              <div id="cp-rep-photo-gps" class="mt-1"></div>
+              <div id="cp-rep-photo-preview" class="media-preview-row"></div>
             </div>
-            <div class="text-small text-muted mt-1"><em>Video uploads disabled in Spark-plan pilot mode.</em></div>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="cp-rep-video">Short Repair Video (Optional, MP4/WebM, max ~700 KB)</label>
+            <div class="upload-box">
+              <input type="file" id="cp-rep-video" accept="video/mp4,video/webm" />
+              <div id="cp-rep-video-meta" class="text-small text-muted mt-1">Direct Spark-plan upload saved as base64 Data URL (<code>videoUrl</code>)</div>
+              <div id="cp-rep-video-preview" class="media-preview-row"></div>
+            </div>
           </div>
 
           <div id="cp-rep-error" class="form-error" role="alert"></div>

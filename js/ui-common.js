@@ -226,7 +226,7 @@ export function initChrome(activePage) {
           </div>
           <div class="footer-bottom">
             <span>&copy; ${new Date().getFullYear()} ManholeGuard™ — VIT Pune Group ET-D_5. Maps &copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors via Leaflet.js.</span>
-            <span>Zero Mandatory Citizen PII · Authentic Standards (IS 1726 / EN 124) · WCAG AA Civic Light Theme</span>
+            <span>Zero Mandatory Citizen PII · Illustrative Pilot Dataset · IS 1726 / EN 124 · WCAG AA</span>
           </div>
         </div>
       </footer>
@@ -312,12 +312,39 @@ function ensurePwaManifestAndSw() {
 }
 
 /**
+ * Shared clickable thumbnail row helper (Admin table & Contractor cards).
+ */
+export function renderThumbnailsHtml(report) {
+  const beforeUrl = report.photoUrl || report.media?.photoUrl || null;
+  const afterUrl = report.afterPhotoUrl || report.repairProof?.photoUrl || report.repairProof?.afterPhotoUrl || null;
+  const videoUrl = report.videoUrl || report.media?.videoUrl || report.repairProof?.videoUrl || null;
+  const parts = [];
+
+  if (beforeUrl) {
+    parts.push(`<img class="ticket-thumb" src="${escapeHtml(beforeUrl)}" alt="Before hazard photo" title="Click to view full-size Before photo" data-lightbox-src="${escapeHtml(beforeUrl)}" data-lightbox-title="${escapeHtml(report.ticketId)} — Before (Hazard)" onerror="this.outerHTML='<span class=\\'text-small text-muted\\'>No photo attached</span>'" />`);
+  }
+  if (afterUrl) {
+    parts.push(`<img class="ticket-thumb" style="border-color:var(--green);" src="${escapeHtml(afterUrl)}" alt="After repair photo" title="Click to view full-size After photo" data-lightbox-src="${escapeHtml(afterUrl)}" data-lightbox-title="${escapeHtml(report.ticketId)} — After (Repair)" onerror="this.outerHTML='<span class=\\'text-small text-muted\\'>No photo attached</span>'" />`);
+  }
+  if (!beforeUrl && !afterUrl) {
+    parts.push(`<span class="text-small text-muted">No photo attached</span>`);
+  }
+  if (videoUrl) {
+    parts.push(`<span class="badge badge-navy">Video</span>`);
+  }
+  return `<div class="ticket-thumb-row">${parts.join('')}</div>`;
+}
+
+/**
  * Shared Side-by-Side Before / After Proof-of-Resolution Renderer
- * Includes GPS proximity check badge (~100m threshold).
+ * Includes clickable full-size images, safe fallback placeholders,
+ * GPS proximity check badge (~100m threshold), and inline <video controls>.
  */
 export function renderBeforeAfterHtml(report) {
   const beforeUrl = report.photoUrl || report.media?.photoUrl || null;
   const afterUrl = report.afterPhotoUrl || report.repairProof?.photoUrl || report.repairProof?.afterPhotoUrl || null;
+  const citizenVideoUrl = report.videoUrl || report.media?.videoUrl || null;
+  const repairVideoUrl = report.repairProof?.videoUrl || null;
   const rp = report.repairProof;
 
   let gpsBadge = '';
@@ -333,6 +360,21 @@ export function renderBeforeAfterHtml(report) {
     }
   }
 
+  const videoBlock = (citizenVideoUrl || (repairVideoUrl && repairVideoUrl !== citizenVideoUrl))
+    ? `<div class="mt-2">
+         ${citizenVideoUrl ? `
+           <div class="evidence-frame mb-1">
+             <div class="evidence-frame-label">Short Video Evidence (Citizen)</div>
+             <video src="${escapeHtml(citizenVideoUrl)}" controls playsinline preload="metadata"></video>
+           </div>` : ''}
+         ${repairVideoUrl && repairVideoUrl !== citizenVideoUrl ? `
+           <div class="evidence-frame">
+             <div class="evidence-frame-label after">Short Video Proof (Repair)</div>
+             <video src="${escapeHtml(repairVideoUrl)}" controls playsinline preload="metadata"></video>
+           </div>` : ''}
+       </div>`
+    : '';
+
   return `
     <div class="mt-1">
       ${gpsBadge ? `<div class="mb-1">${gpsBadge}</div>` : ''}
@@ -340,18 +382,28 @@ export function renderBeforeAfterHtml(report) {
         <div class="evidence-frame">
           <div class="evidence-frame-label">Before (Original Hazard)</div>
           ${beforeUrl
-            ? `<img src="${escapeHtml(beforeUrl)}" alt="Original hazard evidence photo" />`
-            : `<div class="evidence-placeholder">${report.media?.hasPhoto ? `File: ${escapeHtml(report.media.photoLabel || 'Recorded')}<br />(No inline image stored)` : 'No Before photo attached'}</div>`}
+            ? `<img src="${escapeHtml(beforeUrl)}" alt="Original hazard evidence photo" data-lightbox-src="${escapeHtml(beforeUrl)}" data-lightbox-title="${escapeHtml(report.ticketId)} — Before (Original Hazard)" onerror="this.outerHTML='<div class=\\'evidence-placeholder\\'>No photo attached</div>'" />`
+            : `<div class="evidence-placeholder">No photo attached</div>`}
         </div>
         <div class="evidence-frame">
           <div class="evidence-frame-label after">After (Repair Proof)</div>
           ${afterUrl
-            ? `<img src="${escapeHtml(afterUrl)}" alt="After-repair proof photo" />`
-            : `<div class="evidence-placeholder">${rp?.hasPhoto ? `File: ${escapeHtml(rp.photoLabel || 'Recorded')}<br />(No inline image stored)` : 'Awaiting contractor After photo'}</div>`}
+            ? `<img src="${escapeHtml(afterUrl)}" alt="After-repair proof photo" data-lightbox-src="${escapeHtml(afterUrl)}" data-lightbox-title="${escapeHtml(report.ticketId)} — After (Repair Proof)" onerror="this.outerHTML='<div class=\\'evidence-placeholder\\'>No photo attached</div>'" />`
+            : `<div class="evidence-placeholder">No photo attached</div>`}
         </div>
       </div>
+      ${videoBlock}
     </div>
   `;
+}
+
+/**
+ * Shared FREE DLP REPAIR — ₹0 Municipal Cost lock badge helper.
+ */
+export function renderDlpCostBadgeHtml(report) {
+  if (!report.freeDlpRepair && !report.isDlpReopen) return '';
+  const yrs = report.dlpWarrantyYears ? ` (${report.dlpWarrantyYears}-Yr Warranty)` : '';
+  return `<span class="badge badge-free-dlp" title="Contractor legally obligated to repair at zero municipal cost; officer sign-off locked until afterPhotoUrl is verified.">FREE DLP REPAIR — ₹0 Municipal Cost${escapeHtml(yrs)}</span>`;
 }
 
 /**
@@ -372,6 +424,40 @@ export function renderSlaBadgeHtml(report) {
  * Inject shared RTI Official Brief modal + 7-Day Citizen Re-open modal into DOM once.
  */
 function ensureSharedGovernanceModals() {
+  if (!document.getElementById('image-lightbox-modal')) {
+    const lb = document.createElement('div');
+    lb.id = 'image-lightbox-modal';
+    lb.className = 'modal-backdrop';
+    lb.setAttribute('role', 'dialog');
+    lb.setAttribute('aria-modal', 'true');
+    lb.setAttribute('aria-hidden', 'true');
+    lb.innerHTML = `
+      <div class="modal-dialog wide">
+        <div class="modal-head">
+          <h3 id="lightbox-title">Evidence Photo</h3>
+          <button type="button" class="modal-close" data-close-modal="image-lightbox-modal" aria-label="Close">&times;</button>
+        </div>
+        <div class="modal-body" style="text-align:center; background:#111827;">
+          <img id="lightbox-img" src="" alt="Full-size evidence photo" style="max-width:100%; max-height:70vh; border-radius:4px;" />
+        </div>
+      </div>
+    `;
+    document.body.appendChild(lb);
+    lb.querySelector('[data-close-modal="image-lightbox-modal"]').addEventListener('click', () => closeModal('image-lightbox-modal'));
+    lb.addEventListener('click', (e) => { if (e.target === lb) closeModal('image-lightbox-modal'); });
+
+    document.addEventListener('click', (e) => {
+      const target = e.target.closest('[data-lightbox-src]');
+      if (!target) return;
+      const src = target.getAttribute('data-lightbox-src');
+      const title = target.getAttribute('data-lightbox-title') || 'Evidence Photo';
+      if (!src) return;
+      document.getElementById('lightbox-img').src = src;
+      document.getElementById('lightbox-title').textContent = title;
+      openModal('image-lightbox-modal');
+    });
+  }
+
   if (!document.getElementById('rti-brief-modal')) {
     const div = document.createElement('div');
     div.id = 'rti-brief-modal';
@@ -516,7 +602,7 @@ export async function openRtiBriefModal(ticketId) {
         <dt>SLA Deadline</dt><dd>${formatDateTime(r.slaDeadline)} ${sla.breachHours ? `<strong class="text-danger">(Breached by ${sla.breachHours} hrs)</strong>` : ''}</dd>
         ${r.slaPaused ? `<dt>SLA Pause Reason</dt><dd><strong>${escapeHtml(r.slaPaused.reason)}</strong> — ${escapeHtml(r.slaPaused.details || 'N/A')} (${escapeHtml(r.slaPaused.pausedBy)}, ${formatDateTime(r.slaPaused.pausedAt)})</dd>` : ''}
         <dt>Community Upvotes</dt><dd><strong>${r.upvotes || r.upvoteCount || 1}</strong> citizen confirmation(s)</dd>
-        <dt>DLP Warranty Re-opens</dt><dd><strong>${r.reopenCount || (r.isDlpReopen ? 1 : 0)}</strong> ${r.isDlpReopen ? '<span class="badge badge-warranty">Under Warranty</span>' : ''}</dd>
+        <dt>DLP Warranty Re-opens</dt><dd><strong>${r.reopenCount || (r.isDlpReopen ? 1 : 0)}</strong> ${r.isDlpReopen ? '<span class="badge badge-warranty">Under Warranty</span>' : ''} ${renderDlpCostBadgeHtml(r)}</dd>
         <dt>Assigned Engineer</dt><dd>${escapeHtml(tnd?.engineerInCharge || r.assignedOfficer || 'Ward Officer Role')}</dd>
         <dt>Contractor Name</dt><dd>${escapeHtml(con ? con.name : 'Pending Assignment')}</dd>
         <dt>License / Reg. No.</dt><dd class="mono">${escapeHtml(con ? con.regNo : '—')}</dd>

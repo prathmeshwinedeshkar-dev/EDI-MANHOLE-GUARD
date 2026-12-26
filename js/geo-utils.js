@@ -129,33 +129,57 @@ export const INDIA_CITIES = [
 export const PUNE_WARDS = [
   {
     name: 'Kondhwa',
+    wardLabel: 'Kondhwa Budruk (Ward 39)',
     city: 'Pune',
     code: 'KND',
     lat: 18.4771,
     lng: 73.8907,
-    officer: 'Ward Officer — Kondhwa (PMC Care Role)',
-    helpline: '1800-1030-222'
-  },
-  {
-    name: 'Bibwewadi',
-    city: 'Pune',
-    code: 'BBW',
-    lat: 18.4716,
-    lng: 73.8636,
-    officer: 'Ward Officer — Bibwewadi (PMC Care Role)',
+    officer: 'Er. Rajesh Kulkarni — Chief Engineer (Kondhwa Ward 39)',
     helpline: '1800-1030-222'
   },
   {
     name: 'Shivajinagar',
+    wardLabel: 'Shivajinagar (Ward 14)',
     city: 'Pune',
     code: 'SHV',
     lat: 18.5308,
     lng: 73.8474,
-    officer: 'Ward Officer — Shivajinagar (PMC Care Role)',
+    officer: 'Er. Snehal Deshmukh — Chief Engineer (Shivajinagar Ward 14)',
+    helpline: '1800-1030-222'
+  },
+  {
+    name: 'Bibwewadi',
+    wardLabel: 'Bibwewadi (Ward 37)',
+    city: 'Pune',
+    code: 'BBW',
+    lat: 18.4716,
+    lng: 73.8636,
+    officer: 'Er. Amitabh Joshi — Chief Engineer (Bibwewadi Ward 37)',
+    helpline: '1800-1030-222'
+  },
+  {
+    name: 'Hadapsar',
+    wardLabel: 'Hadapsar (Ward 24)',
+    city: 'Pune',
+    code: 'HDP',
+    lat: 18.5089,
+    lng: 73.9260,
+    officer: 'Er. Vikramaditya Patil — Chief Engineer (Hadapsar Ward 24)',
+    helpline: '1800-1030-222'
+  },
+  {
+    name: 'Katraj',
+    wardLabel: 'Katraj (Ward 40)',
+    city: 'Pune',
+    code: 'KTJ',
+    lat: 18.4529,
+    lng: 73.8555,
+    officer: 'Er. Nilesh Jagtap — Chief Engineer (Katraj Ward 40)',
     helpline: '1800-1030-222'
   },
   {
     name: 'Kothrud',
+    wardLabel: 'Kothrud (Ward 11)',
     city: 'Pune',
     code: 'KTH',
     lat: 18.5074,

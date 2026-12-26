@@ -7,11 +7,10 @@
 
 export const MAX_IMAGE_DIM = 960;
 export const IMAGE_QUALITY = 0.65;
-export const VIDEO_UPLOAD_DISABLED_NOTE = 'Video uploads disabled in Spark-plan pilot mode.';
 export const MAX_VIDEO_SECONDS = 15;
-export const MAX_VIDEO_BYTES = 15 * 1024 * 1024; // 15 MB
+export const MAX_VIDEO_BYTES = 700 * 1024; // ~700 KB safe cap for Firestore 1 MB document limit
 export const ALLOWED_IMAGE_TYPES = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'];
-export const ALLOWED_VIDEO_TYPES = ['video/mp4', 'video/webm', 'video/quicktime'];
+export const ALLOWED_VIDEO_TYPES = ['video/mp4', 'video/webm'];
 
 export function formatBytes(bytes) {
   if (!bytes || bytes <= 0) return '0 B';
@@ -64,26 +63,28 @@ export async function compressImageFile(file) {
 }
 
 /**
- * Validate a short video file (<= 15 MB, <= 15 seconds) and capture a preview frame.
+ * Validate a short MP4/WebM video clip (<= ~700 KB) and encode it to a
+ * base64 Data URL for direct Firestore storage (Spark-plan friendly).
  */
 export async function validateVideoFile(file) {
   if (!file) throw new Error('No video file selected.');
   if (!ALLOWED_VIDEO_TYPES.includes(file.type)) {
-    throw new Error('Only MP4, WebM, or MOV short videos are allowed.');
+    throw new Error('Only MP4 or WebM short video clips are supported.');
   }
   if (file.size > MAX_VIDEO_BYTES) {
-    throw new Error(`Video exceeds 15 MB limit (${formatBytes(file.size)}). Please trim or compress.`);
+    throw new Error(
+      `This video is ${formatBytes(file.size)}, which exceeds the ~700 KB limit for free Spark-plan storage. Please trim or compress the clip under 700 KB.`
+    );
   }
 
   const objectUrl = URL.createObjectURL(file);
   try {
     const meta = await readVideoMetadata(objectUrl);
-    if (meta.duration > MAX_VIDEO_SECONDS + 0.4) {
-      throw new Error(`Video is ${meta.duration.toFixed(1)}s long. Maximum allowed duration is ${MAX_VIDEO_SECONDS} seconds.`);
-    }
+    const dataUrl = await readFileAsDataUrl(file);
     const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
     return {
       file,
+      dataUrl,
       objectUrl,
       fileName: safeName,
       bytes: file.size,

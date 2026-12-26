@@ -31,6 +31,8 @@ import {
   statusBadgeHtml,
   severityBadgeHtml,
   renderSlaBadgeHtml,
+  renderDlpCostBadgeHtml,
+  renderThumbnailsHtml,
   renderBeforeAfterHtml,
   openRtiBriefModal,
   formatDateTime,
@@ -167,14 +169,14 @@ function renderQueue() {
         <td>
           ${statusBadgeHtml(r.status)}
           ${r.isDlpReopen ? '<div class="mt-1"><span class="badge badge-warranty">DLP Warranty</span></div>' : ''}
+          ${r.freeDlpRepair ? `<div class="mt-1">${renderDlpCostBadgeHtml(r)}</div>` : ''}
         </td>
         <td>
           ${escapeHtml(con ? con.name : 'Unassigned')}<br />
           <span class="text-small text-muted">${escapeHtml(r.assignedOfficer || '—')}</span>
         </td>
-        <td class="text-small">
-          ${r.photoUrl || r.media?.hasPhoto ? 'Before' : '—'}${r.afterPhotoUrl || r.repairProof ? ' + After' : ''}
-          ${r.repairProof ? '<div class="text-success"><strong>Proof Uploaded</strong></div>' : ''}
+        <td>
+          ${renderThumbnailsHtml(r)}
         </td>
         <td class="no-print">
           <div class="btn-group">
@@ -201,7 +203,8 @@ function openManageModal(ticketId) {
   document.getElementById('manage-modal-title').textContent = `Manage ${ticketId}`;
   document.getElementById('mng-summary').innerHTML = `
     <strong>${escapeHtml(r.ward)}</strong> — ${escapeHtml(r.landmark)} (${escapeHtml(r.severity)})<br />
-    Upvotes: <strong>${r.upvoteCount || 1}</strong> · Manhole: <span class="mono">${escapeHtml(r.manholeId || '—')}</span> · Tender: <span class="mono">${escapeHtml(r.tenderId || '—')}</span>
+    Upvotes: <strong>${r.upvotes || r.upvoteCount || 1}</strong> · Manhole: <span class="mono">${escapeHtml(r.manholeId || '—')}</span> · Tender: <span class="mono">${escapeHtml(r.tenderId || '—')}</span>
+    ${r.freeDlpRepair || r.isDlpReopen ? `<div class="mt-1">${renderDlpCostBadgeHtml(r)}</div>` : ''}
     ${r.dispute ? `<br /><strong>Dispute Filed:</strong> ${escapeHtml(r.dispute.department)} — ${escapeHtml(r.dispute.reason)}` : ''}
   `;
   document.getElementById('mng-status').value = r.status;
@@ -266,23 +269,27 @@ document.getElementById('manage-ticket-form').addEventListener('submit', async (
   e.preventDefault();
   const ticketId = document.getElementById('mng-ticket-id').value;
   const session = getSession();
-  await adminUpdateTicket(
-    ticketId,
-    {
-      status: document.getElementById('mng-status').value,
-      contractorId: document.getElementById('mng-contractor').value || null,
-      assignedOfficer: document.getElementById('mng-officer').value.trim()
-    },
-    session?.name || 'Municipal Admin'
-  );
-  closeModal('manage-ticket-modal');
-  showToast(`Updated ${ticketId} and recorded immutable audit log entry.`, 'success');
-  await refreshAll();
+  try {
+    await adminUpdateTicket(
+      ticketId,
+      {
+        status: document.getElementById('mng-status').value,
+        contractorId: document.getElementById('mng-contractor').value || null,
+        assignedOfficer: document.getElementById('mng-officer').value.trim()
+      },
+      session?.name || 'Municipal Admin'
+    );
+    closeModal('manage-ticket-modal');
+    showToast(`Updated ${ticketId} and recorded immutable audit log entry.`, 'success');
+    await refreshAll();
+  } catch (err) {
+    showToast(err.message, 'error', 6500);
+  }
 });
 
 function renderCharts() {
   if (typeof Chart === 'undefined') return;
-  const wards = ['Kondhwa', 'Bibwewadi', 'Shivajinagar', 'Kothrud', 'Mumbai', 'New Delhi', 'Bengaluru'];
+  const wards = ['Kondhwa', 'Shivajinagar', 'Bibwewadi', 'Hadapsar', 'Katraj', 'Mumbai', 'New Delhi'];
   const wardTotals = wards.map((w) => appData.reports.filter((r) => r.ward === w).length);
   const wardBreached = wards.map((w) =>
     appData.reports.filter((r) => r.ward === w && !['Resolved', 'Disputed'].includes(r.status) && evaluateSla(r).isBreached).length

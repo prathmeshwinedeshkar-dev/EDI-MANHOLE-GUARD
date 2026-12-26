@@ -25,17 +25,17 @@ import {
   findNearestManhole,
   isWithinDlp
 } from './geo-utils.js';
-import { getSlaDeadlineIso } from './scoring.js';
+import { computeDynamicSlaHours, getSlaDeadlineIso, getSlaTierLabel } from './scoring.js';
 import { dispatchCriticalAlert } from './alerts.js';
 
 const STORAGE_KEYS = {
-  reports: 'mg_v4_reports',
-  manholes: 'mg_v4_manholes',
-  contractors: 'mg_v4_contractors',
-  tenders: 'mg_v4_tenders',
-  logs: 'mg_v4_admin_logs',
-  drafts: 'mg_v4_offline_drafts',
-  seq: 'mg_v4_ticket_seq'
+  reports: 'mg_v5_reports',
+  manholes: 'mg_v5_manholes',
+  contractors: 'mg_v5_contractors',
+  tenders: 'mg_v5_tenders',
+  logs: 'mg_v5_admin_logs',
+  drafts: 'mg_v5_offline_drafts',
+  seq: 'mg_v5_ticket_seq'
 };
 
 const IDB_NAME = 'manholeguard_offline_v2';
@@ -45,6 +45,9 @@ const IDB_STORE = 'draft_queue';
 const FIREBASE_STORAGE_ENABLED = false;
 // Safe cap for base64 Data URLs inside a Firestore document (Firestore max = 1 MiB).
 const MAX_FIRESTORE_DATA_URL_LEN = 650000;
+// Safe cap for direct Spark-plan MP4/WebM clip Data URL (~700 KB binary => ~950 KB base64 max).
+const MAX_FIRESTORE_VIDEO_BYTES = 700 * 1024;
+const MAX_FIRESTORE_COMBINED_LEN = 995000;
 // Separate conservative cap when caching into browser localStorage (~5 MB quota).
 const MAX_LOCAL_DATA_URL_LEN = 220000;
 
@@ -219,23 +222,24 @@ async function ensureFirestoreSafeDataUrl(dataUrl, maxLen = MAX_FIRESTORE_DATA_U
 
 /**
  * Process media evidence WITHOUT Firebase Storage (Spark/free-plan safe):
- *  - Images: converts the compressed Blob/File to a base64 Data URL for direct
- *    storage inside the Firestore document (`photoUrl`).
- *  - Videos: skipped cleanly when Firebase Storage is not enabled so report
- *    submission never fails with `storage/unknown`.
+ *  - Images: converts the compressed Blob/File to a base64 Data URL (`photoUrl`).
+ *  - Videos: accepts MP4/WebM clips up to ~700 KB and encodes as base64 Data URL (`videoUrl`).
  */
 export async function uploadMediaWithProgress({ fileOrBlob, path, contentType, onProgress }) {
   if (!fileOrBlob) return null;
 
   const isVideo = String(contentType || fileOrBlob.type || '').startsWith('video/');
-  if (isVideo && !FIREBASE_STORAGE_ENABLED) {
+  if (isVideo) {
+    if (fileOrBlob.size > MAX_FIRESTORE_VIDEO_BYTES) {
+      throw new Error('Video clip exceeds ~700 KB free Spark-plan limit. Please use a shorter MP4/WebM clip.');
+    }
+    if (onProgress) onProgress(30);
+    const dataUrl = await blobToDataUrl(fileOrBlob);
     if (onProgress) onProgress(100);
     return {
-      url: null,
+      url: dataUrl,
       path,
-      storage: 'skipped-no-storage',
-      skipped: true,
-      note: 'Video uploads disabled in Spark-plan pilot mode.'
+      storage: isLiveFirebase() ? 'firestore-base64-video' : 'demo-local'
     };
   }
 
@@ -297,18 +301,40 @@ export async function submitCitizenReport(input, onProgress) {
   const ticketId = generateTicketId(detected.isPunePilot ? 'PUNE' : detected.code);
   const nowIso = new Date().toISOString();
 
-  // 3) Match Nearest Manhole Asset & Run Warranty / DLP Auto-Check
+  // 3) Automatic DLP Liability Routing:
+  //    Match nearest registered manhole first; if none within 35m, check active ward tender/DLP!
+  const { contractors, tenders } = await getAllData();
   const nearestMh = findNearestManhole(lat, lng, manholes);
   let manholeId = null;
   let tenderId = null;
   let contractorId = null;
+  let assignedOfficer = wardInfo.officer;
   let isDlpReopen = false;
+  let freeDlpRepair = false;
+  let dlpWarrantyYears = null;
+
+  const matchedTender = nearestMh?.manhole?.tenderId
+    ? tenders.find((t) => t.id === nearestMh.manhole.tenderId)
+    : tenders.find((t) => String(t.ward || '').toLowerCase() === String(wardInfo.name || '').toLowerCase() && isWithinDlp(t.dlpExpiryDate));
 
   if (nearestMh) {
     manholeId = nearestMh.manhole.id;
-    tenderId = nearestMh.manhole.tenderId || null;
-    contractorId = nearestMh.manhole.contractorId || null;
-    isDlpReopen = isWithinDlp(nearestMh.manhole.dlpExpiryDate);
+    tenderId = nearestMh.manhole.tenderId || matchedTender?.id || null;
+    contractorId = nearestMh.manhole.contractorId || matchedTender?.contractorId || null;
+    isDlpReopen = isWithinDlp(nearestMh.manhole.dlpExpiryDate || matchedTender?.dlpExpiryDate);
+  } else if (matchedTender) {
+    tenderId = matchedTender.id;
+    contractorId = matchedTender.contractorId;
+    isDlpReopen = isWithinDlp(matchedTender.dlpExpiryDate);
+  }
+
+  const assignedCon = contractors.find((c) => c.id === contractorId);
+  if (matchedTender && isWithinDlp(matchedTender.dlpExpiryDate)) {
+    freeDlpRepair = true;
+    dlpWarrantyYears = matchedTender.dlpYears || assignedCon?.dlpYears || 5;
+    assignedOfficer = matchedTender.engineerInCharge || assignedCon?.engineerInCharge || wardInfo.officer;
+  } else if (assignedCon) {
+    assignedOfficer = assignedCon.engineerInCharge || wardInfo.officer;
   }
 
   // 4) Process Photo (base64 Data URL in Firestore) & skip Video if Storage disabled
@@ -332,31 +358,30 @@ export async function submitCitizenReport(input, onProgress) {
     }
   }
   if (input.video) {
-    if (!FIREBASE_STORAGE_ENABLED) {
-      media.hasVideo = false;
-      media.videoLabel = input.video.fileName;
-      media.videoDuration = input.video.duration;
-      media.videoUrl = null;
-      media.videoSkipped = true;
-      media.videoNote = 'Video uploads disabled in Spark-plan pilot mode.';
-    } else {
-      const res = await uploadMediaWithProgress({
-        fileOrBlob: input.video.file,
-        path: `reports/${ticketId}/${input.video.fileName}`,
-        contentType: input.video.contentType,
-        onProgress: (p) => onProgress && onProgress(p, 'video')
-      });
-      media.hasVideo = Boolean(res?.url);
-      media.videoLabel = input.video.fileName;
-      media.videoDuration = input.video.duration;
-      media.videoUrl = res?.url || null;
+    const res = await uploadMediaWithProgress({
+      fileOrBlob: input.video.file || null,
+      path: `reports/${ticketId}/${input.video.fileName}`,
+      contentType: input.video.contentType || 'video/mp4',
+      onProgress: (p) => onProgress && onProgress(p, 'video')
+    });
+    let videoUrl = res?.url || input.video.dataUrl || null;
+    const photoLen = media.photoUrl ? media.photoUrl.length : 0;
+    if (videoUrl && photoLen + videoUrl.length > MAX_FIRESTORE_COMBINED_LEN) {
+      throw new Error(
+        'Combined photo + video size exceeds Firestore’s ~1 MB document limit. Please use a smaller clip or omit the photo.'
+      );
     }
+    media.hasVideo = Boolean(videoUrl);
+    media.videoLabel = input.video.fileName;
+    media.videoDuration = input.video.duration;
+    media.videoUrl = videoUrl;
   }
 
+  const initialSlaHours = computeDynamicSlaHours(input.severity, 1);
   const report = {
     ticketId,
     severity: input.severity,
-    status: 'Open',
+    status: contractorId ? 'Assigned' : 'Open',
     ward: wardInfo.name,
     landmark: input.landmark || `${wardInfo.name} Ward, Pune`,
     description: input.description,
@@ -365,19 +390,24 @@ export async function submitCitizenReport(input, onProgress) {
     manholeId,
     tenderId,
     contractorId,
-    assignedOfficer: wardInfo.officer,
+    assignedOfficer,
     isDlpReopen,
+    freeDlpRepair,
+    municipalCostINR: freeDlpRepair ? 0 : null,
+    dlpWarrantyYears,
     reopenCount: 0,
-    priority: input.severity === 'Missing Cover' ? 'Critical' : 'Standard',
+    priority: input.severity === 'Missing Cover' ? 'Critical' : input.severity === 'Broken Lid' || input.severity === 'Overflow' ? 'High' : 'Medium',
     upvotes: 1,
     upvoteCount: 1,
+    slaTierHours: initialSlaHours,
     photoUrl: media.photoUrl || null,
     afterPhotoUrl: null,
+    videoUrl: media.videoUrl || null,
     slaPaused: null,
     duplicateReports: [],
     createdAt: nowIso,
     updatedAt: nowIso,
-    slaDeadline: getSlaDeadlineIso(nowIso, input.severity),
+    slaDeadline: getSlaDeadlineIso(nowIso, input.severity, 1),
     media,
     repairProof: null,
     citizenVerification: null,
@@ -501,7 +531,7 @@ export async function submitContractorRepairProof(ticketId, payload, onProgress)
   let photoLabel = null;
   let photoUrl = null;
   let videoLabel = null;
-  let videoSkipped = false;
+  let videoUrl = null;
   if (payload.photo) {
     const res = await uploadMediaWithProgress({
       fileOrBlob: payload.photo.blob || null,
@@ -515,23 +545,20 @@ export async function submitContractorRepairProof(ticketId, payload, onProgress)
       (payload.photo.dataUrl ? await ensureFirestoreSafeDataUrl(payload.photo.dataUrl) : null);
   }
   if (payload.video) {
-    if (!FIREBASE_STORAGE_ENABLED) {
-      videoLabel = payload.video.fileName;
-      videoSkipped = true;
-    } else {
-      await uploadMediaWithProgress({
-        fileOrBlob: payload.video.file,
-        path: `repairs/${ticketId}/${payload.video.fileName}`,
-        contentType: payload.video.contentType,
-        onProgress: (p) => onProgress && onProgress(p, 'video')
-      });
-      videoLabel = payload.video.fileName;
-    }
+    const res = await uploadMediaWithProgress({
+      fileOrBlob: payload.video.file || null,
+      path: `repairs/${ticketId}/${payload.video.fileName}`,
+      contentType: payload.video.contentType || 'video/mp4',
+      onProgress: (p) => onProgress && onProgress(p, 'video')
+    });
+    videoLabel = payload.video.fileName;
+    videoUrl = res?.url || payload.video.dataUrl || null;
   }
 
   target.status = payload.nextStatus || 'Ready for Officer Verification';
   target.updatedAt = new Date().toISOString();
   target.afterPhotoUrl = photoUrl || null;
+  if (videoUrl) target.videoUrl = target.videoUrl || videoUrl;
   target.repairProof = {
     note: payload.note,
     submittedAt: target.updatedAt,
@@ -539,10 +566,9 @@ export async function submitContractorRepairProof(ticketId, payload, onProgress)
     photoLabel,
     photoUrl,
     afterPhotoUrl: photoUrl,
-    hasVideo: Boolean(videoLabel) && !videoSkipped,
+    hasVideo: Boolean(videoUrl),
     videoLabel,
-    videoSkipped,
-    videoNote: videoSkipped ? 'Video uploads disabled in Spark-plan pilot mode.' : null,
+    videoUrl,
     contractorLat: payload.contractorLat,
     contractorLng: payload.contractorLng,
     distanceMeters: payload.distanceMeters,
@@ -596,10 +622,15 @@ export async function adminUpdateTicket(ticketId, patch, actorName = 'Municipal 
   const target = reports.find((r) => r.ticketId === ticketId);
   if (!target) throw new Error('Ticket not found.');
 
-  Object.assign(target, patch, { updatedAt: new Date().toISOString() });
-  if (patch.status === 'Resolved' && !target.resolvedAt) {
-    target.resolvedAt = target.updatedAt;
+  if (patch.status === 'Resolved') {
+    const hasAfterProof = Boolean(target.afterPhotoUrl || target.repairProof?.photoUrl || target.repairProof?.afterPhotoUrl || patch.afterPhotoUrl);
+    if ((target.freeDlpRepair || target.isDlpReopen) && !hasAfterProof) {
+      throw new Error('FREE DLP REPAIR Lock: Mandatory after-repair evidence photo (afterPhotoUrl) must be uploaded and verified before marking this ticket Resolved.');
+    }
+    if (!target.resolvedAt) target.resolvedAt = new Date().toISOString();
   }
+
+  Object.assign(target, patch, { updatedAt: new Date().toISOString() });
 
   await persistReportUpdate(target);
   await appendAdminLog({
@@ -765,22 +796,33 @@ export async function confirmUpvoteDuplicate(ticketId, note = 'Citizen confirmed
   const target = reports.find((r) => r.ticketId === ticketId);
   if (!target) throw new Error('Ticket not found.');
 
+  const prevHours = Number(target.slaTierHours || computeDynamicSlaHours(target.severity, target.upvotes || target.upvoteCount || 1));
   const nextVotes = Math.max(Number(target.upvotes || 0), Number(target.upvoteCount || 1)) + 1;
+  const nextHours = computeDynamicSlaHours(target.severity, nextVotes);
   target.upvotes = nextVotes;
   target.upvoteCount = nextVotes;
   target.duplicateReports = Array.isArray(target.duplicateReports) ? target.duplicateReports : [];
   target.duplicateReports.push({ note, timestamp: new Date().toISOString() });
-  if (nextVotes >= 3) {
+
+  let escalated = false;
+  if (nextHours < prevHours) {
+    target.slaTierHours = nextHours;
+    target.slaDeadline = getSlaDeadlineIso(target.createdAt, target.severity, nextVotes);
+    target.priority = nextHours <= 24 ? 'Critical — Escalated' : nextHours <= 48 ? 'High — Escalated' : target.priority;
+    escalated = true;
+  } else if (nextVotes >= 5) {
     target.priority = 'Critical — Escalated';
   }
   target.updatedAt = new Date().toISOString();
 
   await persistReportUpdate(target);
   await appendAdminLog({
-    actorRole: 'Citizen (+1 Confirm)',
-    action: nextVotes >= 3 ? 'UPVOTE_PRIORITY_ESCALATED' : 'UPVOTE_CONFIRMED',
+    actorRole: escalated ? 'System (Dynamic SLA Engine)' : 'Citizen (+1 Confirm)',
+    action: escalated ? 'SLA_DYNAMIC_ESCALATED' : 'UPVOTE_CONFIRMED',
     ticketId,
-    details: `Community confirmations now ${nextVotes}. Priority: ${target.priority || 'Standard'}.`
+    details: escalated
+      ? `Upvotes reached ${nextVotes} — SLA automatically shortened from ${getSlaTierLabel(prevHours)} to ${getSlaTierLabel(nextHours)}.`
+      : `Community confirmations now ${nextVotes}. SLA tier: ${getSlaTierLabel(nextHours)}.`
   });
   return target;
 }

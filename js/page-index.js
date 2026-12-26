@@ -32,6 +32,7 @@ import {
   statusBadgeHtml,
   severityBadgeHtml,
   renderSlaBadgeHtml,
+  renderDlpCostBadgeHtml,
   renderBeforeAfterHtml,
   openRtiBriefModal,
   openReopenModal,
@@ -39,6 +40,7 @@ import {
   showToast,
   openModal
 } from './ui-common.js';
+import { getLang } from './i18n.js';
 
 initChrome('index');
 
@@ -224,11 +226,13 @@ function evaluateGeoPrechecks(lat, lng) {
   }
 }
 
-// Media handlers
+// Media handlers (auto-captures GPS status beside photo preview)
 document.getElementById('rep-photo').addEventListener('change', async (e) => {
   const file = e.target.files[0];
   const prev = document.getElementById('photo-preview');
+  const gpsEl = document.getElementById('photo-gps-status');
   prev.innerHTML = '';
+  if (gpsEl) gpsEl.innerHTML = '';
   selectedPhoto = null;
   if (!file) return;
   try {
@@ -245,6 +249,23 @@ document.getElementById('rep-photo').addEventListener('change', async (e) => {
       </div>
     `;
     showToast(`Photo compressed (${formatBytes(compressed.originalBytes)} → ${formatBytes(compressed.compressedBytes)}).`, 'success');
+
+    if (gpsEl) {
+      gpsEl.innerHTML = `<span class="gps-status-pill gps-pill-manual">Capturing device GPS…</span>`;
+      try {
+        const pos = await getCurrentPositionAsync();
+        await applyCoordinates(pos.lat, pos.lng, `GPS fix (±${pos.accuracy}m)`);
+        gpsEl.innerHTML = `<span class="gps-status-pill gps-pill-verified">GPS Verified</span> <span class="mono text-small">${formatCoords(pos.lat, pos.lng)}</span>`;
+      } catch {
+        const manLat = Number(document.getElementById('rep-lat').value);
+        const manLng = Number(document.getElementById('rep-lng').value);
+        if (manLat && manLng && isWithinIndia(manLat, manLng)) {
+          gpsEl.innerHTML = `<span class="gps-status-pill gps-pill-manual">Manual Pin</span> <span class="mono text-small">${formatCoords(manLat, manLng)}</span>`;
+        } else {
+          gpsEl.innerHTML = `<span class="gps-status-pill gps-pill-needed">Location Permission Needed</span> <span class="text-small text-muted">Allow GPS or click the map above.</span>`;
+        }
+      }
+    }
   } catch (err) {
     showToast(err.message, 'error');
     e.target.value = '';
@@ -254,7 +275,9 @@ document.getElementById('rep-photo').addEventListener('change', async (e) => {
 document.getElementById('rep-video').addEventListener('change', async (e) => {
   const file = e.target.files[0];
   const prev = document.getElementById('video-preview');
+  const errEl = document.getElementById('video-error-msg');
   prev.innerHTML = '';
+  if (errEl) errEl.textContent = '';
   if (selectedVideo?.objectUrl) URL.revokeObjectURL(selectedVideo.objectUrl);
   selectedVideo = null;
   if (!file) return;
@@ -266,13 +289,14 @@ document.getElementById('rep-video').addEventListener('change', async (e) => {
         <video src="${validated.objectUrl}" controls muted playsinline></video>
         <div class="media-thumb-meta">
           <span>${formatBytes(validated.bytes)}</span>
-          <span>${validated.duration}s / 15s max</span>
+          <span>${validated.duration}s</span>
         </div>
       </div>
     `;
-    showToast(`Video validated (${validated.duration}s, ${formatBytes(validated.bytes)}).`, 'success');
+    showToast(`Video clip ready (${formatBytes(validated.bytes)}, ${validated.duration}s).`, 'success');
   } catch (err) {
-    showToast(err.message, 'error');
+    if (errEl) errEl.textContent = err.message;
+    showToast(err.message, 'error', 6000);
     e.target.value = '';
   }
 });
@@ -356,20 +380,20 @@ document.getElementById('hazard-report-form').addEventListener('submit', async (
   const ward = document.getElementById('rep-ward').value;
   const lat = Number(document.getElementById('rep-lat').value);
   const lng = Number(document.getElementById('rep-lng').value);
-  const landmark = document.getElementById('rep-landmark').value.trim();
-  const description = document.getElementById('rep-description').value.trim();
+  let landmark = document.getElementById('rep-landmark').value.trim();
+  let description = document.getElementById('rep-description').value.trim();
 
   if (!isWithinIndia(lat, lng)) {
     errEl.textContent = 'Please provide valid coordinates within India (Lat 6.5–37.1, Lng 68.1–97.4) using GPS or the map picker.';
+    speakGuidance('Please tap Auto GPS Location or click the map to pin the hazard spot.');
     return;
   }
+  // Zero-typing support for non-literate citizens
   if (landmark.length < 4) {
-    errEl.textContent = 'Please enter a road segment or nearest landmark.';
-    return;
+    landmark = `${ward} Ward (${formatCoords(lat, lng)})`;
   }
-  if (description.length < 10) {
-    errEl.textContent = 'Please describe the observed hazard (minimum 10 characters).';
-    return;
+  if (description.length < 5) {
+    description = `Reported via quick icon tap: ${severity} at ${landmark}.`;
   }
 
   const payload = {
@@ -435,17 +459,21 @@ document.getElementById('hazard-report-form').addEventListener('submit', async (
         <dl class="kv-list">
           <dt>Severity / SLA</dt><dd>${severityBadgeHtml(r.severity)} · Due ${formatDateTime(r.slaDeadline)}</dd>
           <dt>Ward Auto-Routing</dt><dd>${escapeHtml(r.ward)} — ${escapeHtml(r.assignedOfficer)}</dd>
-          <dt>Linked Manhole Asset</dt><dd>${r.manholeId ? `<span class="mono">${escapeHtml(r.manholeId)}</span>` : 'No registered manhole within 35m'}</dd>
-          <dt>Warranty / DLP Check</dt><dd>${r.isDlpReopen ? '<span class="badge badge-warranty">Re-opened Under Warranty</span>' : 'Outside active DLP / New location'}</dd>
+          <dt>Linked Manhole Asset</dt><dd>${r.manholeId ? `<span class="mono">${escapeHtml(r.manholeId)}</span>` : 'Auto-routed via active ward tender'}</dd>
+          <dt>Warranty / DLP Check</dt><dd>${r.freeDlpRepair ? renderDlpCostBadgeHtml(r) : r.isDlpReopen ? '<span class="badge badge-warranty">Re-opened Under Warranty</span>' : 'Outside active DLP / New location'}</dd>
+          <dt>Dynamic SLA Tier</dt><dd>${r.slaTierHours || 24} Hours (${escapeHtml(r.priority || 'Standard')})</dd>
           <dt>Critical Alert Hook</dt><dd>${r.severity === 'Missing Cover' || r.isDlpReopen ? 'Triggered (Webhook / Telegram / Email stub)' : 'Standard queue'}</dd>
         </dl>
       `;
+      speakGuidance(`Report submitted. Your ticket number is ${r.ticketId}. ${r.freeDlpRepair ? 'Assigned automatically under free warranty repair at zero municipal cost.' : ''}`);
     }
 
     openModal('submission-modal');
     document.getElementById('hazard-report-form').reset();
     document.getElementById('photo-preview').innerHTML = '';
     document.getElementById('video-preview').innerHTML = '';
+    const pgs = document.getElementById('photo-gps-status'); if (pgs) pgs.innerHTML = '';
+    const vem = document.getElementById('video-error-msg'); if (vem) vem.textContent = '';
     document.getElementById('geo-alerts-area').innerHTML = '';
     selectedPhoto = null;
     selectedVideo = null;
@@ -534,6 +562,7 @@ function renderTicketLookup(ticketId) {
         ${severityBadgeHtml(r.severity)}
         ${renderSlaBadgeHtml(r)}
         ${r.isDlpReopen ? '<span class="badge badge-warranty">Re-opened Under Warranty</span>' : ''}
+        ${r.freeDlpRepair ? renderDlpCostBadgeHtml(r) : ''}
         ${upvotes >= 3 ? `<span class="badge badge-escalated">${upvotes} Upvotes — Escalated</span>` : ''}
       </div>
       <dl class="kv-list mt-1">
@@ -610,4 +639,87 @@ window.addEventListener('mg:lang-changed', () => {
 (async () => {
   await loadState();
   initPickerMap();
+  wireAccessibilityHelpers();
 })();
+
+/* --------------------------------------------------------------------------
+   Universal Accessibility: 3-Step Guide, Icon Cards & Web Speech Read-Aloud
+   -------------------------------------------------------------------------- */
+function speakGuidance(text) {
+  if (!('speechSynthesis' in window)) {
+    showToast('Read-aloud audio is not supported in this browser.', 'info');
+    return;
+  }
+  try {
+    window.speechSynthesis.cancel();
+    const utter = new SpeechSynthesisUtterance(text);
+    const lang = getLang();
+    utter.lang = lang === 'hi' ? 'hi-IN' : lang === 'mr' ? 'mr-IN' : 'en-IN';
+    utter.rate = 0.95;
+    window.speechSynthesis.speak(utter);
+  } catch { /* ignore unsupported voice errors */ }
+}
+
+function updateStepProgress() {
+  const hasPhoto = Boolean(selectedPhoto);
+  const hasGps = Boolean(document.getElementById('rep-lat').value && document.getElementById('rep-lng').value);
+  const p1 = document.getElementById('step-pill-1');
+  const p2 = document.getElementById('step-pill-2');
+  const p3 = document.getElementById('step-pill-3');
+  if (!p1 || !p2 || !p3) return;
+  p1.classList.toggle('done', hasPhoto);
+  p1.classList.toggle('active', !hasPhoto);
+  p2.classList.toggle('done', hasGps);
+  p2.classList.toggle('active', hasPhoto && !hasGps);
+  p3.classList.toggle('active', hasGps);
+}
+
+function wireAccessibilityHelpers() {
+  // Tap-to-select icon cards synced with #rep-severity select
+  const sevSelect = document.getElementById('rep-severity');
+  const cards = document.querySelectorAll('.hazard-icon-card');
+  const syncCards = (val) => {
+    cards.forEach((c) => {
+      const sel = c.getAttribute('data-sev') === val;
+      c.classList.toggle('selected', sel);
+      c.setAttribute('aria-pressed', String(sel));
+    });
+  };
+  cards.forEach((c) => {
+    c.addEventListener('click', () => {
+      const val = c.getAttribute('data-sev');
+      sevSelect.value = val;
+      syncCards(val);
+    });
+  });
+  sevSelect.addEventListener('change', () => syncCards(sevSelect.value));
+
+  // Visual 3-step click jumps
+  document.querySelectorAll('[data-step-target]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const target = document.getElementById(btn.getAttribute('data-step-target'));
+      if (target) target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    });
+  });
+
+  // Read-Aloud / Audio Guidance button (100% free browser speechSynthesis)
+  const audioBtn = document.getElementById('btn-audio-guide');
+  if (audioBtn) {
+    audioBtn.addEventListener('click', () => {
+      const lang = getLang();
+      const msg = lang === 'hi'
+        ? 'मैनहोल सुरक्षा रिपोर्ट के तीन आसान चरण। चरण एक: खतरे का चित्र चुनें। चरण दो: ऑटो जीपीएस लोकेशन दबाएं। चरण तीन: बड़ा हरा सबमिट बटन दबाएं।'
+        : lang === 'mr'
+        ? 'मॅनहोल सुरक्षा तक्रारीचे तीन सोपे टप्पे. टप्पा एक: फोटो निवडा. टप्पा दोन: ऑटो जीपीएस लोकेशन दाबा. टप्पा तीन: मोठे हिरवे सबमिट बटण दाबा.'
+        : 'Three easy steps to report a dangerous manhole. Step one: Tap the hazard icon and click a photo. Step two: Tap Auto GPS Location. Step three: Tap the big green Submit Safety Report button.';
+      speakGuidance(msg);
+    });
+  }
+
+  document.getElementById('rep-photo').addEventListener('change', updateStepProgress);
+  document.getElementById('rep-lat').addEventListener('change', updateStepProgress);
+  document.getElementById('rep-lng').addEventListener('change', updateStepProgress);
+  document.getElementById('btn-get-gps').addEventListener('click', () => setTimeout(updateStepProgress, 400));
+  document.getElementById('btn-sample-cluster').addEventListener('click', () => setTimeout(updateStepProgress, 100));
+  document.getElementById('btn-sample-dlp').addEventListener('click', () => setTimeout(updateStepProgress, 100));
+}

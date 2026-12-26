@@ -11,17 +11,51 @@
 export const SLA_HOURS_BY_SEVERITY = {
   'Missing Cover': 24,
   'Broken Lid': 48,
-  'Overflow': 36,
-  'Sinking Ring': 72
+  'Overflow': 48,
+  'Sinking Ring': 72,
+  'Minor Leveling': 168
 };
 
-export function getSlaHours(severity) {
-  return SLA_HOURS_BY_SEVERITY[severity] || 48;
+/**
+ * Dynamic SLA Engine: combines Hazard Severity + Citizen "+1 Confirm" Upvotes.
+ *  - 24h  : Critical / Open Manhole ("Missing Cover") OR >= 5 upvotes
+ *  - 48h  : High / Broken or Displaced Cover / Overflow OR 3–4 upvotes
+ *  - 72h  : Medium / Sinking Ring / Cracked Slab OR 1–2 upvotes
+ *  - 168h : Low / Minor Leveling / 0 upvotes
+ */
+export function computeDynamicSlaHours(severity, upvotes = 1) {
+  const votes = Math.max(0, Number(upvotes || 0));
+  const sev = String(severity || '');
+
+  // Base hours from severity
+  let sevHours = 168;
+  if (sev === 'Missing Cover') sevHours = 24;
+  else if (sev === 'Broken Lid' || sev === 'Overflow') sevHours = 48;
+  else if (sev === 'Sinking Ring') sevHours = 72;
+
+  // Vote-driven escalation tier
+  let voteHours = 168;
+  if (votes >= 5) voteHours = 24;
+  else if (votes >= 3) voteHours = 48;
+  else if (votes >= 1) voteHours = 72;
+
+  return Math.min(sevHours, voteHours);
 }
 
-export function getSlaDeadlineIso(createdAtIso, severity) {
+export function getSlaTierLabel(hours) {
+  if (hours <= 24) return '24h Critical';
+  if (hours <= 48) return '48h High';
+  if (hours <= 72) return '72h Medium';
+  return '1 Week (168h) Low';
+}
+
+export function getSlaHours(severity, upvotes = 1) {
+  return computeDynamicSlaHours(severity, upvotes);
+}
+
+export function getSlaDeadlineIso(createdAtIso, severity, upvotes = 1) {
   const created = new Date(createdAtIso).getTime();
-  const hours = getSlaHours(severity);
+  const hours = getSlaHours(severity, upvotes);
   return new Date(created + hours * 3600 * 1000).toISOString();
 }
 

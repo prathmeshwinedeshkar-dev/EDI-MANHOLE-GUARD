@@ -1,0 +1,348 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ManholeGuard™ v2.0 — Municipal Admin &amp; SLA Dashboard</title>
+  <link rel="stylesheet" href="css/styles.css" />
+</head>
+<body>
+  <div id="site-chrome-header"></div>
+
+  <main id="main-content">
+    <div class="container">
+      <!-- Role-Gated Login Screen -->
+      <section id="admin-auth-gate" class="card" style="max-width:520px; margin:2rem auto;">
+        <div class="eyebrow">Role-Gated Municipal Access</div>
+        <h1 style="font-size:1.45rem; margin-bottom:0.4rem;">Municipal Officer Sign In</h1>
+        <p class="text-small text-muted">Authorized Pune Municipal Corporation (PMC) ward officers and administrators only. All actions are recorded in an immutable <code>admin_logs</code> audit trail.</p>
+
+        <form id="admin-login-form" class="mt-2">
+          <div class="form-group">
+            <label class="form-label" for="admin-email">Official Email</label>
+            <input type="email" id="admin-email" class="form-control" placeholder="pmc.admin@manholeguard.gov.in" required />
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="admin-password">Passcode / Password</label>
+            <input type="password" id="admin-password" class="form-control" placeholder="Enter passcode" required />
+          </div>
+          <div id="admin-auth-error" class="form-error mb-1" role="alert"></div>
+          <div class="btn-group">
+            <button type="submit" class="btn btn-navy">Sign In</button>
+            <button type="button" class="btn btn-outline" id="btn-demo-login">Enter Demo Officer Session</button>
+          </div>
+        </form>
+        <div class="callout info mt-2 mb-0 text-small">
+          <strong>Pilot Demo Credentials:</strong> <span class="mono">pmc.admin@manholeguard.gov.in</span> / <span class="mono">PMC@2026</span><br />
+          When Firebase keys are configured in <code>js/firebase-config.js</code>, this form authenticates via Firebase Email/Password Auth.
+        </div>
+      </section>
+
+      <!-- Authenticated Dashboard -->
+      <div id="admin-dashboard-shell" style="display:none;">
+        <section class="page-header">
+          <div>
+            <div class="eyebrow">Signed in as <span id="admin-actor-label">Municipal Officer</span></div>
+            <h1 data-i18n="adminTitle">Municipal Admin &amp; SLA Operations Dashboard</h1>
+            <p data-i18n="adminDesc">Role-gated workspace for ward officers to verify reports, assign contractors, track SLA countdowns, import manhole assets, evaluate tender readiness, and review immutable audit logs.</p>
+          </div>
+          <div class="btn-group no-print">
+            <button type="button" class="btn btn-outline" id="btn-admin-export-csv">Export CSV</button>
+            <button type="button" class="btn btn-primary" id="btn-admin-print">Print / Save PDF</button>
+            <button type="button" class="btn btn-outline" id="btn-admin-logout">Sign Out</button>
+          </div>
+        </section>
+
+        <!-- Admin KPI Strip -->
+        <section class="kpi-grid">
+          <div class="kpi-card danger">
+            <div class="kpi-label">SLA Breached Tickets</div>
+            <div class="kpi-value" id="adm-kpi-breach">—</div>
+            <div class="kpi-sub">Immediate ward officer escalation</div>
+          </div>
+          <div class="kpi-card warning">
+            <div class="kpi-label">DLP Warranty Re-opens</div>
+            <div class="kpi-value" id="adm-kpi-dlp">—</div>
+            <div class="kpi-sub">Failed inside Defect Liability Period</div>
+          </div>
+          <div class="kpi-card info">
+            <div class="kpi-label">Utility Disputes</div>
+            <div class="kpi-value" id="adm-kpi-disputes">—</div>
+            <div class="kpi-sub">Pending dept. transfer triage</div>
+          </div>
+          <div class="kpi-card success">
+            <div class="kpi-label">Avg. Contractor Score</div>
+            <div class="kpi-value" id="adm-kpi-avgscore">—</div>
+            <div class="kpi-sub">Across empaneled vendors</div>
+          </div>
+        </section>
+
+        <!-- Tabs -->
+        <div class="tabs no-print" role="tablist">
+          <button type="button" class="tab-btn active" role="tab" aria-selected="true" data-tab="tab-queue">SLA Queue &amp; Triage</button>
+          <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="tab-analytics">Live Analytics (Chart.js)</button>
+          <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="tab-tenders">Tender Eligibility &amp; Procurement</button>
+          <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="tab-csv">Bulk CSV Asset Import</button>
+          <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="tab-alerts">Alert Hooks Config</button>
+          <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="tab-logs">Immutable Audit Logs</button>
+        </div>
+
+        <!-- TAB 1: Queue -->
+        <section id="tab-queue" class="tab-panel active card">
+          <div class="card-header">
+            <h2>Ticket Verification, Assignment &amp; Live SLA Queue</h2>
+            <span class="text-small text-muted">SLA countdown updates automatically every 30s</span>
+          </div>
+          <div class="filter-bar no-print">
+            <div class="form-group">
+              <label class="form-label" for="adm-flt-ward">Ward</label>
+              <select id="adm-flt-ward" class="form-control">
+                <option value="ALL">All India (All Wards &amp; Hubs)</option>
+                <option value="Kondhwa">Pune — Kondhwa</option>
+                <option value="Bibwewadi">Pune — Bibwewadi</option>
+                <option value="Shivajinagar">Pune — Shivajinagar</option>
+                <option value="Kothrud">Pune — Kothrud</option>
+                <option value="Mumbai">Mumbai (BMC)</option>
+                <option value="New Delhi">New Delhi (MCD)</option>
+                <option value="Bengaluru">Bengaluru (BBMP)</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="adm-flt-status">Status</label>
+              <select id="adm-flt-status" class="form-control">
+                <option value="ALL">All Statuses</option>
+                <option value="Open">Open</option>
+                <option value="Assigned">Assigned</option>
+                <option value="Under Repair">Under Repair</option>
+                <option value="Repaired">Repaired (Pending Verify)</option>
+                <option value="Disputed">Disputed</option>
+                <option value="Resolved">Resolved</option>
+              </select>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Ticket / Ward</th>
+                  <th>Severity &amp; SLA</th>
+                  <th>Status &amp; Flags</th>
+                  <th>Assigned Contractor</th>
+                  <th>Evidence</th>
+                  <th class="no-print">Manage</th>
+                </tr>
+              </thead>
+              <tbody id="adm-queue-tbody"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- TAB 2: Analytics -->
+        <section id="tab-analytics" class="tab-panel">
+          <div class="grid grid-2">
+            <div class="card">
+              <div class="card-header"><h3>Ward-wise Tickets vs. SLA Breaches</h3></div>
+              <div class="chart-box"><canvas id="chart-wards"></canvas></div>
+            </div>
+            <div class="card">
+              <div class="card-header"><h3>Hazard Severity Distribution</h3></div>
+              <div class="chart-box"><canvas id="chart-severity"></canvas></div>
+            </div>
+          </div>
+          <div class="card mt-2">
+            <div class="card-header"><h3>Contractor Composite Trust Scores (1.0 – 5.0)</h3></div>
+            <div class="chart-box"><canvas id="chart-contractors"></canvas></div>
+          </div>
+        </section>
+
+        <!-- TAB 3: Tender & Procurement Readiness -->
+        <section id="tab-tenders" class="tab-panel">
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h2>Automated Tender Eligibility Guidance</h2>
+                <span class="text-small text-muted">Objective ranking based on live SLA, citizen ratings, DLP warranty integrity, and repair evidence quality</span>
+              </div>
+              <button type="button" class="btn btn-outline btn-sm no-print" id="btn-export-tender-csv">Export Tender Matrix</button>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Rank</th>
+                    <th>Contractor / Reg. No.</th>
+                    <th class="num">Trust Score</th>
+                    <th class="num">On-Time SLA</th>
+                    <th class="num">Citizen Rating</th>
+                    <th class="num">DLP Fail %</th>
+                    <th class="num">Active Value</th>
+                    <th>Procurement Recommendation</th>
+                  </tr>
+                </thead>
+                <tbody id="tender-rank-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="card mt-2">
+            <div class="card-header"><h3>Registered Municipal Tenders &amp; Defect Liability Periods</h3></div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Tender ID</th>
+                    <th>Work Description</th>
+                    <th>Ward</th>
+                    <th>Engineer-in-Charge</th>
+                    <th class="num">Contract Value</th>
+                    <th>DLP Expiry</th>
+                    <th>Status</th>
+                  </tr>
+                </thead>
+                <tbody id="tenders-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB 4: Bulk CSV Import -->
+        <section id="tab-csv" class="tab-panel card">
+          <div class="card-header">
+            <div>
+              <h2>Bulk CSV Manhole Asset Upload &amp; Ward Auto-Routing</h2>
+              <span class="text-small text-muted">Columns: <code>id,road,lat,lng,type,coverMaterial,tenderId,contractorId,dlpExpiryDate,ward</code> (ward auto-detected if blank)</span>
+            </div>
+            <button type="button" class="btn btn-outline btn-sm" id="btn-download-csv-tpl">Download Sample CSV</button>
+          </div>
+          <div class="upload-box mb-2">
+            <input type="file" id="csv-asset-file" accept=".csv,text/csv" />
+            <div class="text-small text-muted mt-1">Select a CSV file to preview parsed manhole assets and auto-routed wards before importing.</div>
+          </div>
+          <div id="csv-preview-area"></div>
+        </section>
+
+        <!-- TAB 5: Alert Hooks -->
+        <section id="tab-alerts" class="tab-panel">
+          <div class="grid grid-2">
+            <div class="card">
+              <div class="card-header">
+                <h3>Instant Alert Hook Configuration (Paper #7)</h3>
+                <span class="badge badge-navy">No Hardcoded Secrets</span>
+              </div>
+              <form id="alert-config-form">
+                <div class="form-group">
+                  <label style="display:flex; align-items:center; gap:0.45rem; font-weight:600; cursor:pointer;">
+                    <input type="checkbox" id="alt-enabled" /> Enable Critical Hazard Alert Hooks
+                  </label>
+                </div>
+                <div class="form-group">
+                  <label class="form-label" for="alt-webhook">Webhook Endpoint URL (Slack / Teams / Municipal API)</label>
+                  <input type="url" id="alt-webhook" class="form-control" placeholder="https://your-webhook.example.gov.in/alerts" />
+                </div>
+                <div class="form-row">
+                  <div class="form-group">
+                    <label class="form-label" for="alt-tg-token">Telegram Bot Token (runtime only)</label>
+                    <input type="password" id="alt-tg-token" class="form-control" placeholder="Set via Cloud Function in prod" />
+                  </div>
+                  <div class="form-group">
+                    <label class="form-label" for="alt-tg-chat">Telegram Chat ID</label>
+                    <input type="text" id="alt-tg-chat" class="form-control" placeholder="-100xxxxxxxxxx" />
+                  </div>
+                </div>
+                <div class="form-group">
+                  <label class="form-label" for="alt-email">Emergency Email Recipients</label>
+                  <input type="text" id="alt-email" class="form-control" placeholder="Enter verified officer email (no default hardcoded)" />
+                </div>
+                <div class="form-group">
+                  <label style="display:flex; align-items:center; gap:0.45rem; font-size:0.86rem; cursor:pointer;">
+                    <input type="checkbox" id="alt-live" /> Attempt live network POST (off = Safe Stub Mode for demos)
+                  </label>
+                </div>
+                <div class="btn-group">
+                  <button type="submit" class="btn btn-navy">Save Configuration</button>
+                  <button type="button" class="btn btn-outline" id="btn-test-alert">Send Test Critical Alert</button>
+                </div>
+              </form>
+            </div>
+            <div class="card">
+              <div class="card-header"><h3>Recent Alert Dispatches</h3></div>
+              <div id="alert-history-list" class="text-small">No dispatches yet.</div>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB 6: Audit Logs -->
+        <section id="tab-logs" class="tab-panel card">
+          <div class="card-header">
+            <div>
+              <h2>Immutable <code>admin_logs</code> Audit Trail</h2>
+              <span class="text-small text-muted">Append-only civic record — Firestore rules prohibit update or delete operations</span>
+            </div>
+            <button type="button" class="btn btn-danger btn-sm no-print" id="btn-reset-demo">Reset Local Demo Data</button>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Timestamp</th>
+                  <th>Actor / Role</th>
+                  <th>Action</th>
+                  <th>Ticket ID</th>
+                  <th>Details</th>
+                </tr>
+              </thead>
+              <tbody id="logs-tbody"></tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+    </div>
+  </main>
+
+  <!-- Ticket Manage Modal -->
+  <div id="manage-ticket-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="manage-modal-title" aria-hidden="true">
+    <div class="modal-dialog">
+      <div class="modal-head">
+        <h3 id="manage-modal-title">Manage Ticket</h3>
+        <button type="button" class="modal-close" data-close-modal="manage-ticket-modal" aria-label="Close">&times;</button>
+      </div>
+      <form id="manage-ticket-form">
+        <div class="modal-body">
+          <input type="hidden" id="mng-ticket-id" />
+          <div id="mng-summary" class="callout info mb-2"></div>
+          <div class="form-row">
+            <div class="form-group">
+              <label class="form-label" for="mng-status">Update Status</label>
+              <select id="mng-status" class="form-control">
+                <option value="Open">Open</option>
+                <option value="Assigned">Assigned</option>
+                <option value="Under Repair">Under Repair</option>
+                <option value="Repaired">Repaired (Pending Citizen Verify)</option>
+                <option value="Resolved">Resolved</option>
+                <option value="Disputed">Disputed / Utility Transfer</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="mng-contractor">Assign Contractor</label>
+              <select id="mng-contractor" class="form-control"></select>
+            </div>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="mng-officer">Assigned Ward Officer</label>
+            <input type="text" id="mng-officer" class="form-control" />
+          </div>
+        </div>
+        <div class="modal-foot">
+          <button type="button" class="btn btn-outline" data-close-modal="manage-ticket-modal">Cancel</button>
+          <button type="submit" class="btn btn-primary">Save Ticket Changes</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div id="site-chrome-footer"></div>
+
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.6.4/dist/chart.umd.min.js"></script>
+  <script type="module" src="js/page-admin.js"></script>
+</body>
+</html>

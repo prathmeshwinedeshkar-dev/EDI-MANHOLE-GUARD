@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ManholeGuard™ v2.0 — Public Manhole Safety Reporting Portal</title>
+  <meta name="description" content="Zero-login civic manhole hazard reporting with 20m duplicate clustering, GPS verification, SLA escalation, and contractor accountability for Pune Municipal Corporation." />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css" />
+  <link rel="stylesheet" href="css/styles.css" />
+</head>
+<body>
+  <div id="site-chrome-header"></div>
+
+  <main id="main-content">
+    <div class="container">
+      <!-- Page Header -->
+      <section class="page-header">
+        <div>
+          <div class="eyebrow" data-i18n="heroEyebrow">Zero-Login Public Safety Service</div>
+          <h1 data-i18n="heroTitle">Report an Open or Damaged Manhole</h1>
+          <p data-i18n="heroDesc">Submit GPS-verified hazard reports in under 60 seconds with no account required. Nearby reports within 20 meters are automatically clustered into a single master ticket to prevent duplication.</p>
+        </div>
+        <div class="btn-group no-print">
+          <a href="map.html" class="btn btn-outline">View Live Map</a>
+          <a href="contractors.html" class="btn btn-navy">Contractor Scorecards</a>
+        </div>
+      </section>
+
+      <div class="callout info mb-2 text-small">
+        <strong>All-India Ready · Honest Pilot Transparency:</strong> This portal accepts GPS reports from <strong>anywhere in India</strong> (with <strong>Pune / PMC</strong> as our detailed active showcase). Official city coordinates, municipal helplines, and engineering standards (IS 1726 / EN 124 D400) are real verified facts; sample tickets and vendor scorecards marked <span class="mono">[SAMPLE]</span> / <span class="mono">[DEMO]</span> are simulated until real municipal records are connected.
+      </div>
+
+      <!-- Live Public KPIs -->
+      <section class="kpi-grid" aria-label="Live civic safety metrics">
+        <div class="kpi-card danger">
+          <div class="kpi-label">Active Open Hazards</div>
+          <div class="kpi-value" id="kpi-open">—</div>
+          <div class="kpi-sub">Open, Assigned or Under Repair</div>
+        </div>
+        <div class="kpi-card warning">
+          <div class="kpi-label">SLA Breached (Escalated)</div>
+          <div class="kpi-value" id="kpi-breached">—</div>
+          <div class="kpi-sub">Flagged publicly to Ward Officer</div>
+        </div>
+        <div class="kpi-card info">
+          <div class="kpi-label">Awaiting Citizen Verify</div>
+          <div class="kpi-value" id="kpi-pending-verify">—</div>
+          <div class="kpi-sub">Contractor repair proof uploaded</div>
+        </div>
+        <div class="kpi-card success">
+          <div class="kpi-label">Resolved &amp; Verified</div>
+          <div class="kpi-value" id="kpi-resolved">—</div>
+          <div class="kpi-sub">Closed with citizen confirmation</div>
+        </div>
+      </section>
+
+      <!-- Main Two-Column Grid -->
+      <div class="grid grid-sidebar">
+        <!-- LEFT: Zero-Login Report Form -->
+        <section class="card" aria-labelledby="report-form-heading">
+          <div class="card-header">
+            <div>
+              <h2 id="report-form-heading">Submit Civic Hazard Report</h2>
+              <span class="text-small text-muted">Anonymous reporting · No login or personal phone number required (DPDP Act, 2023 aligned)</span>
+            </div>
+            <span class="badge badge-navy">20m Cluster Active</span>
+          </div>
+
+          <!-- Dynamic Duplicate Cluster & DLP Warranty Warning Area -->
+          <div id="geo-alerts-area"></div>
+
+          <form id="hazard-report-form" novalidate>
+            <div class="form-row">
+              <div class="form-group">
+                <label class="form-label" for="rep-severity">
+                  <span data-i18n="lblSeverity">Hazard Severity Classification</span> <span class="required-star">*</span>
+                </label>
+                <select id="rep-severity" class="form-control" required>
+                  <option value="Missing Cover">Missing Cover — Critical (24h SLA)</option>
+                  <option value="Broken Lid">Broken Lid — High (48h SLA)</option>
+                  <option value="Overflow">Overflow — High (36h SLA)</option>
+                  <option value="Sinking Ring">Sinking Ring — Medium (72h SLA)</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label class="form-label" for="rep-ward">
+                  <span data-i18n="lblWard">Ward / Administrative Zone</span> <span class="required-star">*</span>
+                </label>
+                <select id="rep-ward" class="form-control" required>
+                  <optgroup label="Pune (Active Pilot Wards — PMC)">
+                    <option value="Kondhwa">Kondhwa (Ward KND · Pune)</option>
+                    <option value="Bibwewadi">Bibwewadi (Ward BBW · Pune)</option>
+                    <option value="Shivajinagar">Shivajinagar (Ward SHV · Pune)</option>
+                    <option value="Kothrud">Kothrud (Ward KTH · Pune)</option>
+                  </optgroup>
+                  <optgroup label="Other Indian Municipal Hubs">
+                    <option value="Mumbai">Mumbai (BMC — Helpline 1916)</option>
+                    <option value="New Delhi">New Delhi (MCD — Helpline 155305)</option>
+                    <option value="Bengaluru">Bengaluru (BBMP — Helpline 1533)</option>
+                    <option value="Hyderabad">Hyderabad (GHMC — 040-2111-1111)</option>
+                    <option value="Chennai">Chennai (GCC — Helpline 1913)</option>
+                    <option value="Kolkata">Kolkata (KMC — Helpline 155360)</option>
+                    <option value="Ahmedabad">Ahmedabad (AMC — Helpline 155303)</option>
+                  </optgroup>
+                </select>
+              </div>
+            </div>
+
+            <!-- GPS Location Controls -->
+            <div class="form-group">
+              <span class="form-label">Hazard Location (GPS Coordinates) <span class="required-star">*</span></span>
+              <span class="form-hint">Click GPS, click directly on the map below, or use a quick test coordinate to verify 20m clustering / DLP auto-check.</span>
+              <div class="btn-group mb-1">
+                <button type="button" class="btn btn-primary btn-sm" id="btn-get-gps" data-i18n="btnUseGps">Use My GPS Location</button>
+                <button type="button" class="btn btn-outline btn-sm" id="btn-sample-cluster">Test 20m Cluster (Kondhwa)</button>
+                <button type="button" class="btn btn-outline btn-sm" id="btn-sample-dlp">Test DLP Asset (FC Road)</button>
+              </div>
+              <div class="form-row">
+                <div>
+                  <label class="form-hint" for="rep-lat">Latitude</label>
+                  <input type="number" step="any" id="rep-lat" class="form-control tabular" placeholder="18.47710" required />
+                </div>
+                <div>
+                  <label class="form-hint" for="rep-lng">Longitude</label>
+                  <input type="number" step="any" id="rep-lng" class="form-control tabular" placeholder="73.89070" required />
+                </div>
+              </div>
+              <div id="picker-map" class="map-frame map-frame-sm mt-1" aria-label="Interactive location picker map"></div>
+              <div class="text-small text-muted mt-1" id="geo-status-text">Tip: Click anywhere on the map above to pin exact manhole coordinates.</div>
+            </div>
+
+            <div class="form-group">
+              <label class="form-label" for="rep-landmark">
+                <span data-i18n="lblLandmark">Nearest Landmark / Road Segment</span> <span class="required-star">*</span>
+              </label>
+              <input type="text" id="rep-landmark" class="form-control" maxlength="160" placeholder="e.g., Opposite Dorabjee Chowk bus stop, NIBM Road" required />
+            </div>
+
+            <div class="form-group">
+              <label class="form-label" for="rep-description">
+                <span data-i18n="lblDescription">Observed Hazard Details</span> <span class="required-star">*</span>
+              </label>
+              <textarea id="rep-description" class="form-control" maxlength="1500" placeholder="Describe cover condition, depth risk, waterlogging, or traffic exposure (minimum 10 characters)." required></textarea>
+            </div>
+
+            <!-- Photo & Video Upload -->
+            <div class="form-row">
+              <div class="form-group">
+                <label class="form-label" for="rep-photo" data-i18n="lblPhoto">Evidence Photo (Auto-compressed)</label>
+                <div class="upload-box">
+                  <input type="file" id="rep-photo" accept="image/jpeg,image/png,image/webp" />
+                  <div class="text-small text-muted mt-1">JPEG/PNG/WebP · Compressed client-side for fast 4G upload</div>
+                  <div id="photo-preview" class="media-preview-row"></div>
+                </div>
+              </div>
+              <div class="form-group">
+                <label class="form-label" for="rep-video" data-i18n="lblVideo">Short Video Evidence (Optional, max 15 sec / 15 MB)</label>
+                <div class="upload-box">
+                  <input type="file" id="rep-video" accept="video/mp4,video/webm,video/quicktime" />
+                  <div class="text-small text-muted mt-1">MP4/WebM/MOV · Auto-checked for duration &amp; size</div>
+                  <div id="video-preview" class="media-preview-row"></div>
+                </div>
+              </div>
+            </div>
+
+            <div id="upload-progress-area" class="progress-wrap" style="display:none;">
+              <div class="progress-label">
+                <span id="upload-progress-text">Uploading evidence…</span>
+                <span id="upload-progress-pct" class="tabular">0%</span>
+              </div>
+              <div class="progress-track"><div class="progress-fill" id="upload-progress-fill"></div></div>
+            </div>
+
+            <div id="form-error-msg" class="form-error mb-1" role="alert"></div>
+
+            <div class="btn-group mt-2">
+              <button type="submit" class="btn btn-primary btn-lg" id="btn-submit-report" data-i18n="btnSubmitReport">Submit Safety Report</button>
+              <button type="button" class="btn btn-outline" id="btn-save-draft" data-i18n="btnSaveOffline">Save Offline Draft</button>
+            </div>
+          </form>
+        </section>
+
+        <!-- RIGHT: Ticket Tracker, Citizen Verification & Recent Reports -->
+        <aside>
+          <section class="card" aria-labelledby="track-heading">
+            <div class="card-header">
+              <h2 id="track-heading" data-i18n="trackTitle">Track Ticket &amp; Verify Repair</h2>
+            </div>
+            <form id="ticket-lookup-form" class="mb-2">
+              <label class="form-label" for="lookup-id">Reference Ticket ID</label>
+              <div style="display:flex; gap:0.5rem;">
+                <input type="text" id="lookup-id" class="form-control mono" data-i18n-placeholder="trackPlaceholder" placeholder="MG-PUNE-2026-1005" required />
+                <button type="submit" class="btn btn-navy" data-i18n="btnTrack">Lookup</button>
+              </div>
+              <div class="text-small text-muted mt-1">
+                Quick check:
+                <button type="button" class="btn btn-outline btn-sm" data-quick-ticket="MG-PUNE-2026-1005" style="padding:0.15rem 0.45rem; font-size:0.74rem;">MG-PUNE-2026-1005 (Verify Repair)</button>
+                <button type="button" class="btn btn-outline btn-sm" data-quick-ticket="MG-PUNE-2026-1001" style="padding:0.15rem 0.45rem; font-size:0.74rem;">MG-PUNE-2026-1001 (SLA Breached)</button>
+              </div>
+            </form>
+            <div id="ticket-lookup-result">
+              <p class="text-small text-muted mb-0">Enter a Ticket ID above to view live SLA status, assigned contractor &amp; tender details, or submit your post-repair verification rating.</p>
+            </div>
+          </section>
+
+          <section class="card">
+            <div class="card-header">
+              <h3>Tickets Pending Citizen Verification</h3>
+              <span class="badge badge-repaired" id="pending-verify-badge">0</span>
+            </div>
+            <div id="pending-verify-list" class="text-small">Loading…</div>
+          </section>
+
+          <section class="card">
+            <div class="card-header">
+              <h3>How Two-Sided Accountability Works</h3>
+            </div>
+            <ol style="margin:0; padding-left:1.2rem; font-size:0.88rem; color:var(--text-body);">
+              <li class="mb-1"><strong>Report &amp; Auto-Cluster:</strong> Reports within 20m merge onto one master ticket with upvote count.</li>
+              <li class="mb-1"><strong>Link Tender &amp; DLP:</strong> Nearest manhole asset links the ticket to its contractor, tender ID, and warranty date.</li>
+              <li class="mb-1"><strong>Geo-Tagged Repair Proof:</strong> Contractor uploads after-repair photo/video verified within 50m GPS radius.</li>
+              <li><strong>Citizen Star Verification:</strong> Confirm safe or re-open hazard. Ratings directly update contractor tender eligibility.</li>
+            </ol>
+          </section>
+        </aside>
+      </div>
+    </div>
+  </main>
+
+  <!-- Confirmation Modal (Unique Ticket ID or Cluster Merge) -->
+  <div id="submission-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="sub-modal-title" aria-hidden="true">
+    <div class="modal-dialog">
+      <div class="modal-head">
+        <h3 id="sub-modal-title">Report Confirmation</h3>
+        <button type="button" class="modal-close" data-close-modal="submission-modal" aria-label="Close">&times;</button>
+      </div>
+      <div class="modal-body" id="sub-modal-body"></div>
+      <div class="modal-foot">
+        <a href="map.html" class="btn btn-outline">View on Live Map</a>
+        <button type="button" class="btn btn-primary" data-close-modal="submission-modal">Done</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="site-chrome-footer"></div>
+
+  <script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.min.js"></script>
+  <script type="module" src="js/page-index.js"></script>
+</body>
+</html>

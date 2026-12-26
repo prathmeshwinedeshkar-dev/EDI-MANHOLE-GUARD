@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ManholeGuard™ v2.0 — Live Incident &amp; Manhole Asset Registry Map</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css" />
+  <link rel="stylesheet" href="css/styles.css" />
+</head>
+<body>
+  <div id="site-chrome-header"></div>
+
+  <main id="main-content">
+    <div class="container">
+      <section class="page-header">
+        <div>
+          <div class="eyebrow">All-India OpenStreetMap + Leaflet.js · Pune Active Pilot Deep-Dive</div>
+          <h1 data-i18n="mapTitle">Public Incident &amp; Manhole Asset Registry Map</h1>
+          <p data-i18n="mapDesc">Interactive OpenStreetMap view covering India (8 major municipal corporations) with Pune (PMC) as the detailed active pilot showcase.</p>
+        </div>
+        <div class="btn-group no-print">
+          <a href="index.html" class="btn btn-primary">+ Report New Hazard</a>
+          <button type="button" class="btn btn-outline" id="btn-export-map-csv">Export CSV</button>
+        </div>
+      </section>
+
+      <div class="callout info mb-2 text-small">
+        <strong>Data Authenticity Notice:</strong> Municipal corporation names, city coordinates, official websites, and toll-free helplines below are <strong>real verified public data</strong>. Incident pins and vendor/tender entries tagged <span class="mono">[SAMPLE]</span> are simulated demonstration records until live municipal CSV or Firebase data is connected.
+      </div>
+
+      <!-- Quick All-India City Jump Bar -->
+      <section class="card mb-2 no-print" style="padding:0.85rem 1.1rem;">
+        <div class="flex-between" style="gap:0.5rem;">
+          <strong class="text-small" style="color:var(--navy);">Jump to Region:</strong>
+          <div class="btn-group" id="city-jump-bar"></div>
+        </div>
+      </section>
+
+      <!-- Filters -->
+      <section class="filter-bar" aria-label="Map and registry filters">
+        <div class="form-group">
+          <label class="form-label" for="flt-ward">Ward</label>
+          <select id="flt-ward" class="form-control">
+            <option value="ALL">All India (All Hubs &amp; Wards)</option>
+            <option value="Kondhwa">Pune — Kondhwa</option>
+            <option value="Bibwewadi">Pune — Bibwewadi</option>
+            <option value="Shivajinagar">Pune — Shivajinagar</option>
+            <option value="Kothrud">Pune — Kothrud</option>
+            <option value="Mumbai">Mumbai (BMC)</option>
+            <option value="New Delhi">New Delhi (MCD)</option>
+            <option value="Bengaluru">Bengaluru (BBMP)</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="flt-status">Ticket Status</label>
+          <select id="flt-status" class="form-control">
+            <option value="ALL">All Statuses</option>
+            <option value="Open">Open / Critical</option>
+            <option value="Assigned">Assigned</option>
+            <option value="Under Repair">Under Repair</option>
+            <option value="Repaired">Repaired (Pending Verify)</option>
+            <option value="Resolved">Resolved / Verified</option>
+            <option value="Disputed">Disputed / Utility Transfer</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="flt-severity">Severity</label>
+          <select id="flt-severity" class="form-control">
+            <option value="ALL">All Severities</option>
+            <option value="Missing Cover">Missing Cover</option>
+            <option value="Broken Lid">Broken Lid</option>
+            <option value="Overflow">Overflow</option>
+            <option value="Sinking Ring">Sinking Ring</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="flt-search">Search ID / Landmark</label>
+          <input type="text" id="flt-search" class="form-control" placeholder="e.g., MG-PUNE, MH-KND, FC Road" />
+        </div>
+        <div class="form-group" style="flex:0 0 auto; min-width:auto;">
+          <label style="display:inline-flex; align-items:center; gap:0.4rem; font-size:0.86rem; font-weight:600; cursor:pointer; padding-bottom:0.5rem;">
+            <input type="checkbox" id="chk-show-assets" checked />
+            Show Manhole Assets
+          </label>
+        </div>
+      </section>
+
+      <!-- Map Card -->
+      <section class="card">
+        <div id="registry-map" class="map-frame" aria-label="Pune manhole safety incident map"></div>
+        <div class="map-legend">
+          <span class="legend-item"><span class="legend-dot" style="background:#B91C1C;"></span> Open / Critical</span>
+          <span class="legend-item"><span class="legend-dot" style="background:#7F1D1D;"></span> SLA Breached (Escalated)</span>
+          <span class="legend-item"><span class="legend-dot" style="background:#B45309;"></span> Assigned</span>
+          <span class="legend-item"><span class="legend-dot" style="background:#1D4ED8;"></span> Under Repair</span>
+          <span class="legend-item"><span class="legend-dot" style="background:#6D28D9;"></span> Repaired (Verify)</span>
+          <span class="legend-item"><span class="legend-dot" style="background:#15803D;"></span> Resolved / Verified</span>
+          <span class="legend-item"><span class="legend-dot" style="background:#4B5563;"></span> Disputed</span>
+          <span class="legend-item"><span style="display:inline-block; width:11px; height:11px; background:#0B2545; border:1px solid #fff;"></span> Manhole Asset (Tender/DLP)</span>
+        </div>
+      </section>
+
+      <!-- Tabbed Registry Table -->
+      <section class="card mt-2">
+        <div class="tabs" role="tablist">
+          <button type="button" class="tab-btn active" role="tab" aria-selected="true" data-tab="tab-reports">Incident Reports (<span id="count-reports">0</span>)</button>
+          <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="tab-assets">Manhole Asset Registry (<span id="count-assets">0</span>)</button>
+          <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="tab-helplines">Verified Municipal Directory (8 Cities)</button>
+        </div>
+
+        <div id="tab-reports" class="tab-panel active">
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Ticket ID</th>
+                  <th>Ward / Landmark</th>
+                  <th>Severity</th>
+                  <th>Status &amp; Flags</th>
+                  <th>SLA Countdown</th>
+                  <th>Contractor / Tender</th>
+                  <th class="num">Upvotes</th>
+                </tr>
+              </thead>
+              <tbody id="reports-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div id="tab-assets" class="tab-panel">
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Asset ID</th>
+                  <th>Ward / Road Segment</th>
+                  <th>Type / Cover</th>
+                  <th>Tender ID</th>
+                  <th>Contractor</th>
+                  <th>DLP Expiry</th>
+                  <th>Warranty State</th>
+                </tr>
+              </thead>
+              <tbody id="assets-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div id="tab-helplines" class="tab-panel">
+          <p class="text-small text-muted mb-1">Verified public municipal corporation helplines and official grievance portals across India. National Emergency Response: <strong>112</strong>.</p>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>City / State</th>
+                  <th>Municipal Corporation</th>
+                  <th>Verified Helpline</th>
+                  <th>Official Portal</th>
+                  <th>ManholeGuard Status</th>
+                </tr>
+              </thead>
+              <tbody id="helplines-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <div id="site-chrome-footer"></div>
+
+  <script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.min.js"></script>
+  <script type="module" src="js/page-map.js"></script>
+</body>
+</html>

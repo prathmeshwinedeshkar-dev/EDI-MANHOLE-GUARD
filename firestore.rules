@@ -1,0 +1,108 @@
+rules_version = '2';
+
+// ManholeGuard v2.0 — Cloud Firestore Security Rules
+// Designed for DPDP Act, 2023 (India) alignment & zero-PII public reporting.
+//
+// Custom claims expected for privileged roles (set via Firebase Admin SDK):
+//   admin: true      -> Municipal Ward Officer / Administrator
+//   contractor: true -> Verified Empaneled Contractor (with contractorId claim)
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && request.auth.token.admin == true;
+    }
+
+    function isContractor() {
+      return isSignedIn() && request.auth.token.contractor == true;
+    }
+
+    function validReportCreate() {
+      let d = request.resource.data;
+      return d.ticketId is string
+        && d.ticketId.matches('^MG-(PUNE|IN-[A-Z]{3,4})-[0-9]{4}-[0-9]{4}$')
+        && d.severity in ['Missing Cover', 'Broken Lid', 'Overflow', 'Sinking Ring']
+        && d.status in ['Open', 'Assigned', 'Under Repair']
+        && d.lat is number && d.lat >= 6.5 && d.lat <= 37.1
+        && d.lng is number && d.lng >= 68.1 && d.lng <= 97.4
+        && d.description is string && d.description.size() >= 5 && d.description.size() <= 1500
+        && d.upvoteCount is int && d.upvoteCount >= 1;
+    }
+
+    // Public Reports Collection
+    match /reports/{reportId} {
+      // Anyone can view public hazard status and SLA indicators
+      allow read: if true;
+
+      // Zero-login public reporting via Firebase Anonymous Auth
+      allow create: if isSignedIn() && validReportCreate();
+
+      // Updates allowed for:
+      // 1) Municipal Admin (full triage, assignment, SLA & verification control)
+      // 2) Anonymous citizens ONLY for duplicate-cluster upvote OR post-repair verification
+      // 3) Assigned Contractor ONLY for repair proof submission or dispute filing
+      allow update: if isAdmin()
+        || (
+          isSignedIn()
+          && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['upvoteCount', 'duplicateReports', 'updatedAt'])
+          && request.resource.data.upvoteCount == resource.data.upvoteCount + 1
+        )
+        || (
+          isSignedIn()
+          && resource.data.status == 'Repaired'
+          && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['citizenVerification', 'status', 'updatedAt'])
+          && request.resource.data.status in ['Resolved', 'Open']
+        )
+        || (
+          isContractor()
+          && resource.data.contractorId == request.auth.token.contractorId
+          && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['status', 'repairProof', 'dispute', 'updatedAt'])
+          && request.resource.data.status in ['Repaired', 'Disputed', 'Under Repair']
+        );
+
+      // No client-side deletion to preserve civic audit integrity
+      allow delete: if false;
+    }
+
+    // Manhole Asset Registry
+    match /manholes/{manholeId} {
+      allow read: if true;
+      allow create, update: if isAdmin();
+      allow delete: if false;
+    }
+
+    // Public Contractor Scorecard Directory
+    match /contractors/{contractorId} {
+      allow read: if true;
+      allow create, update: if isAdmin();
+      allow delete: if false;
+    }
+
+    // Municipal Tenders Registry
+    match /tenders/{tenderId} {
+      allow read: if true;
+      allow create, update: if isAdmin();
+      allow delete: if false;
+    }
+
+    // Immutable Administrative & Civic Audit Logs (append-only)
+    match /admin_logs/{logId} {
+      allow read: if isAdmin();
+      // Any authenticated workflow (report creation, admin action, contractor proof)
+      // may append a structured log entry; edits and deletions are strictly forbidden.
+      allow create: if isSignedIn()
+        && request.resource.data.action is string
+        && request.resource.data.timestamp is string
+        && request.resource.data.actorRole is string;
+      allow update, delete: if false;
+    }
+  }
+}

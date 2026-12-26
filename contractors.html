@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ManholeGuard™ v2.0 — Contractor Leaderboard &amp; Field Action Portal</title>
+  <link rel="stylesheet" href="css/styles.css" />
+</head>
+<body>
+  <div id="site-chrome-header"></div>
+
+  <main id="main-content">
+    <div class="container">
+      <section class="page-header">
+        <div>
+          <div class="eyebrow">Two-Sided Civic Accountability Engine</div>
+          <h1 data-i18n="contractorsTitle">Contractor Leaderboard &amp; Scorecard Directory</h1>
+          <p data-i18n="contractorsDesc">Two-sided transparency directory ranking empaneled contractors by on-time SLA resolution, citizen post-repair ratings, DLP repeat failures, and evidence quality.</p>
+        </div>
+        <div class="btn-group no-print">
+          <button type="button" class="btn btn-outline" id="btn-export-scorecards">Export Scorecards CSV</button>
+          <a href="admin.html" class="btn btn-navy">Tender Readiness View</a>
+        </div>
+      </section>
+
+      <div class="callout info mb-2 text-small">
+        <strong>Honest Data Notice:</strong> Contractor names marked <span class="mono">[DEMO]</span>, demo registration numbers, and sample ratings below are <strong>simulated demonstration records</strong> illustrating the two-sided accountability scoring formula. No real private company is rated or defamed. Connect live municipal contract data in Firebase or via CSV import for production deployment.
+      </div>
+
+      <!-- Transparency Formula Summary -->
+      <section class="kpi-grid" aria-label="Scorecard methodology weights">
+        <div class="kpi-card info">
+          <div class="kpi-label">On-Time SLA Weight</div>
+          <div class="kpi-value">30%</div>
+          <div class="kpi-sub">Resolution within severity SLA window</div>
+        </div>
+        <div class="kpi-card success">
+          <div class="kpi-label">Citizen Rating Weight</div>
+          <div class="kpi-value">30%</div>
+          <div class="kpi-sub">Post-repair 1–5 star verification</div>
+        </div>
+        <div class="kpi-card warning">
+          <div class="kpi-label">DLP Warranty Penalty</div>
+          <div class="kpi-value">25%</div>
+          <div class="kpi-sub">Heavy deduction for repeat breaks</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Evidence Quality Weight</div>
+          <div class="kpi-value">15%</div>
+          <div class="kpi-sub">Geo-tagged photo &amp; video proof</div>
+        </div>
+      </section>
+
+      <!-- Main Tabs -->
+      <div class="tabs" role="tablist">
+        <button type="button" class="tab-btn active" role="tab" aria-selected="true" data-tab="tab-leaderboard">Public Scorecard Leaderboard</button>
+        <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="tab-portal">Contractor Action Portal (Repair Proof / Dispute)</button>
+      </div>
+
+      <!-- TAB 1: Public Leaderboard -->
+      <div id="tab-leaderboard" class="tab-panel active">
+        <div class="filter-bar">
+          <div class="form-group">
+            <label class="form-label" for="con-search">Search Vendor / Reg. No.</label>
+            <input type="text" id="con-search" class="form-control" placeholder="e.g., Sahyadri, PMC-CL1" />
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="con-tier">Eligibility Tier</label>
+            <select id="con-tier" class="form-control">
+              <option value="ALL">All Tiers</option>
+              <option value="preferred">Top Performer — Tender Preferred</option>
+              <option value="standard">Eligible — Standard</option>
+              <option value="restricted">DLP Breach Flag / Restricted</option>
+              <option value="probation">Probation / High Failure</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="con-sort">Sort By</label>
+            <select id="con-sort" class="form-control">
+              <option value="score">Highest Composite Trust Score</option>
+              <option value="sla">Best On-Time SLA Rate</option>
+              <option value="citizen">Highest Citizen Rating</option>
+              <option value="dlp">Lowest DLP Repeat Failure</option>
+            </select>
+          </div>
+        </div>
+
+        <div id="scorecard-cards" class="grid grid-2"></div>
+      </div>
+
+      <!-- TAB 2: Contractor Field Portal -->
+      <div id="tab-portal" class="tab-panel">
+        <div class="callout info">
+          <strong>Contractor Field Portal:</strong> Select an empaneled contractor to manage assigned tickets, submit <strong>geo-tagged after-repair photo/video proof (50m GPS lock)</strong>, or file a <strong>Wrong Department / Utility Transfer dispute</strong>.
+        </div>
+
+        <div class="card mb-2">
+          <div class="form-row">
+            <div class="form-group mb-0">
+              <label class="form-label" for="portal-contractor-select">Active Contractor Session (Demo Selector)</label>
+              <select id="portal-contractor-select" class="form-control"></select>
+            </div>
+            <div class="form-group mb-0" style="display:flex; align-items:flex-end;">
+              <div id="portal-contractor-summary" class="text-small text-muted"></div>
+            </div>
+          </div>
+        </div>
+
+        <section class="card">
+          <div class="card-header">
+            <h3>Assigned Work Orders</h3>
+            <span class="badge badge-navy" id="portal-ticket-count">0 tickets</span>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Ticket ID</th>
+                  <th>Ward / Landmark</th>
+                  <th>Severity &amp; SLA</th>
+                  <th>Status</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody id="portal-tickets-tbody"></tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+    </div>
+  </main>
+
+  <!-- Contractor Detail Modal -->
+  <div id="contractor-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="con-modal-title" aria-hidden="true">
+    <div class="modal-dialog wide">
+      <div class="modal-head">
+        <h3 id="con-modal-title">Contractor Scorecard Details</h3>
+        <button type="button" class="modal-close" data-close-modal="contractor-modal" aria-label="Close">&times;</button>
+      </div>
+      <div class="modal-body" id="con-modal-body"></div>
+      <div class="modal-foot">
+        <button type="button" class="btn btn-primary" data-close-modal="contractor-modal">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Geo-Tagged Repair Proof Modal (50m GPS Lock) -->
+  <div id="repair-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="repair-modal-title" aria-hidden="true">
+    <div class="modal-dialog">
+      <div class="modal-head">
+        <h3 id="repair-modal-title">Submit Geo-Tagged Repair Proof</h3>
+        <button type="button" class="modal-close" data-close-modal="repair-modal" aria-label="Close">&times;</button>
+      </div>
+      <form id="repair-proof-form">
+        <div class="modal-body">
+          <input type="hidden" id="repair-ticket-id" />
+          <div id="repair-ticket-info" class="callout info mb-2"></div>
+
+          <div class="form-group">
+            <span class="form-label">50-Meter Geo-Tag Verification Check <span class="required-star">*</span></span>
+            <div class="btn-group mb-1">
+              <button type="button" class="btn btn-primary btn-sm" id="btn-verify-gps">Verify Current GPS</button>
+              <label style="display:inline-flex; align-items:center; gap:0.35rem; font-size:0.84rem; font-weight:600; cursor:pointer;">
+                <input type="checkbox" id="chk-demo-override" />
+                Desktop Demo Override (bypass 50m lock)
+              </label>
+            </div>
+            <div id="repair-gps-status" class="text-small text-muted">Click "Verify Current GPS" or enable Desktop Demo Override to test from a workstation.</div>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="repair-note">Work Completed Summary <span class="required-star">*</span></label>
+            <textarea id="repair-note" class="form-control" rows="3" placeholder="e.g., Replaced broken RCC lid with heavy-duty D400 ductile iron cover, mortared collar, tested flushness." required></textarea>
+          </div>
+
+          <div class="form-row">
+            <div class="form-group">
+              <label class="form-label" for="repair-photo">After-Repair Photo <span class="required-star">*</span></label>
+              <div class="upload-box">
+                <input type="file" id="repair-photo" accept="image/jpeg,image/png,image/webp" required />
+                <div id="repair-photo-meta" class="text-small text-muted mt-1">Mandatory proof (compressed)</div>
+              </div>
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="repair-video">Short Repair Video (Optional)</label>
+              <div class="upload-box">
+                <input type="file" id="repair-video" accept="video/mp4,video/webm,video/quicktime" />
+                <div id="repair-video-meta" class="text-small text-muted mt-1">Max 15 sec / 15 MB</div>
+              </div>
+            </div>
+          </div>
+
+          <div id="repair-progress-wrap" class="progress-wrap" style="display:none;">
+            <div class="progress-label"><span>Uploading repair proof…</span><span id="repair-progress-pct">0%</span></div>
+            <div class="progress-track"><div class="progress-fill" id="repair-progress-fill"></div></div>
+          </div>
+          <div id="repair-error" class="form-error mt-1" role="alert"></div>
+        </div>
+        <div class="modal-foot">
+          <button type="button" class="btn btn-outline" data-close-modal="repair-modal">Cancel</button>
+          <button type="submit" class="btn btn-success" id="btn-submit-repair">Mark Repaired &amp; Request Citizen Verify</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Wrong Department / Utility Transfer Dispute Modal -->
+  <div id="dispute-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="dispute-modal-title" aria-hidden="true">
+    <div class="modal-dialog">
+      <div class="modal-head">
+        <h3 id="dispute-modal-title">Flag Wrong Department / Utility Transfer</h3>
+        <button type="button" class="modal-close" data-close-modal="dispute-modal" aria-label="Close">&times;</button>
+      </div>
+      <form id="dispute-form">
+        <div class="modal-body">
+          <input type="hidden" id="dispute-ticket-id" />
+          <p class="text-small text-muted">Use this workflow if the reported chamber belongs to another utility or department so your contractor scorecard is not unfairly penalized.</p>
+          <div class="form-group">
+            <label class="form-label" for="dispute-dept">Actual Responsible Department <span class="required-star">*</span></label>
+            <select id="dispute-dept" class="form-control" required>
+              <option value="Water Supply Department">Water Supply Department (Drinking Line Valve)</option>
+              <option value="Telecom / Fiber Duct Utility">Telecom / Fiber Duct Utility</option>
+              <option value="MSEDCL / Electrical Underground">MSEDCL / Electrical Underground Chamber</option>
+              <option value="Piped Gas Utility (MNGL)">Piped Gas Utility (MNGL)</option>
+              <option value="Private Society / Non-Municipal">Private Society / Non-Municipal Premises</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="dispute-reason">Justification / Observation <span class="required-star">*</span></label>
+            <textarea id="dispute-reason" class="form-control" rows="3" placeholder="e.g., Chamber cover carries telecom utility stamp and houses optical fiber duct outside stormwater contract." required></textarea>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="dispute-proof">Supporting Photo Proof</label>
+            <input type="file" id="dispute-proof" accept="image/jpeg,image/png,image/webp" class="form-control" />
+          </div>
+        </div>
+        <div class="modal-foot">
+          <button type="button" class="btn btn-outline" data-close-modal="dispute-modal">Cancel</button>
+          <button type="submit" class="btn btn-navy">Submit Utility Transfer Request</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div id="site-chrome-footer"></div>
+
+  <script type="module" src="js/page-contractors.js"></script>
+</body>
+</html>

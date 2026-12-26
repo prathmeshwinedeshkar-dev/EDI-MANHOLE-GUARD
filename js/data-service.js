@@ -1,10 +1,12 @@
 /**
  * ManholeGuard v2.0 — Unified Data & Offline-First Persistence Service
  *
- * Dual-mode architecture:
+ * Dual-mode architecture (Firebase Spark / Free Plan friendly):
  *  - Live Mode: Modular Firebase v13.5.1 (Anonymous Auth, Email/Password Auth,
- *    Cloud Firestore collections: reports, manholes, contractors, tenders, admin_logs,
- *    Firebase Storage paths: reports/{ticketId}/... & repairs/{ticketId}/...).
+ *    Cloud Firestore collections: reports, manholes, contractors, tenders, admin_logs).
+ *    Compressed evidence photos are stored directly in Firestore as base64 Data URLs
+ *    (`media.photoUrl` / `repairProof.photoUrl`) so Firebase Storage (Blaze plan)
+ *    is NOT required. Video uploads are gracefully skipped when Storage is disabled.
  *  - Demo Mode: Full-fidelity localStorage store + IndexedDB offline draft queue
  *    so every feature works seamlessly before Firebase keys are supplied.
  */
@@ -38,6 +40,13 @@ const STORAGE_KEYS = {
 
 const IDB_NAME = 'manholeguard_offline_v2';
 const IDB_STORE = 'draft_queue';
+
+// Set to true only if Firebase Storage (Blaze billing plan) is enabled.
+const FIREBASE_STORAGE_ENABLED = false;
+// Safe cap for base64 Data URLs inside a Firestore document (Firestore max = 1 MiB).
+const MAX_FIRESTORE_DATA_URL_LEN = 650000;
+// Separate conservative cap when caching into browser localStorage (~5 MB quota).
+const MAX_LOCAL_DATA_URL_LEN = 220000;
 
 function readLocal(key, fallback) {
   try {
@@ -159,38 +168,89 @@ export async function appendAdminLog({ actorRole, action, ticketId = '-', detail
 }
 
 /**
- * Upload a media blob/file to Firebase Storage with progress callback,
- * or simulate clean progress in local Demo Mode.
+ * Convert a Blob/File into a base64 Data URL.
+ */
+function blobToDataUrl(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => reject(new Error('Failed to encode photo as base64 Data URL.'));
+    reader.readAsDataURL(blob);
+  });
+}
+
+/**
+ * Re-compress a base64 JPEG Data URL if needed so it safely fits inside
+ * Cloud Firestore's 1 MiB document size limit.
+ */
+async function ensureFirestoreSafeDataUrl(dataUrl, maxLen = MAX_FIRESTORE_DATA_URL_LEN) {
+  if (!dataUrl || dataUrl.length <= maxLen) return dataUrl;
+  const img = await new Promise((resolve, reject) => {
+    const el = new Image();
+    el.onload = () => resolve(el);
+    el.onerror = () => reject(new Error('Could not load image for resizing.'));
+    el.src = dataUrl;
+  });
+
+  const steps = [
+    { maxDim: 960, quality: 0.62 },
+    { maxDim: 720, quality: 0.50 },
+    { maxDim: 560, quality: 0.42 }
+  ];
+
+  let current = dataUrl;
+  for (const step of steps) {
+    let w = img.naturalWidth || img.width;
+    let h = img.naturalHeight || img.height;
+    if (w > step.maxDim || h > step.maxDim) {
+      const scale = Math.min(step.maxDim / w, step.maxDim / h);
+      w = Math.round(w * scale);
+      h = Math.round(h * scale);
+    }
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    canvas.getContext('2d').drawImage(img, 0, 0, w, h);
+    current = canvas.toDataURL('image/jpeg', step.quality);
+    if (current.length <= maxLen) return current;
+  }
+  return current.length <= maxLen ? current : null;
+}
+
+/**
+ * Process media evidence WITHOUT Firebase Storage (Spark/free-plan safe):
+ *  - Images: converts the compressed Blob/File to a base64 Data URL for direct
+ *    storage inside the Firestore document (`photoUrl`).
+ *  - Videos: skipped cleanly when Firebase Storage is not enabled so report
+ *    submission never fails with `storage/unknown`.
  */
 export async function uploadMediaWithProgress({ fileOrBlob, path, contentType, onProgress }) {
   if (!fileOrBlob) return null;
 
-  if (isLiveFirebase() && fb.storage) {
-    await ensureAnonymousAuth();
-    const ref = fb.storageRef(fb.storage, path);
-    const task = fb.uploadBytesResumable(ref, fileOrBlob, { contentType });
-    return new Promise((resolve, reject) => {
-      task.on(
-        'state_changed',
-        (snap) => {
-          const pct = Math.round((snap.bytesTransferred / Math.max(1, snap.totalBytes)) * 100);
-          if (onProgress) onProgress(pct);
-        },
-        (err) => reject(err),
-        async () => {
-          const downloadUrl = await fb.getDownloadURL(task.snapshot.ref);
-          resolve({ url: downloadUrl, path, storage: 'firebase' });
-        }
-      );
-    });
+  const isVideo = String(contentType || fileOrBlob.type || '').startsWith('video/');
+  if (isVideo && !FIREBASE_STORAGE_ENABLED) {
+    if (onProgress) onProgress(100);
+    return {
+      url: null,
+      path,
+      storage: 'skipped-no-storage',
+      skipped: true,
+      note: 'Video upload skipped (Firebase Storage / Blaze plan not enabled).'
+    };
   }
 
-  // Smooth simulated progress bar for Demo Mode (fast, <= 450ms)
-  for (const pct of [25, 58, 86, 100]) {
-    if (onProgress) onProgress(pct);
-    await new Promise((r) => setTimeout(r, 90));
-  }
-  return { url: null, path, storage: 'demo-local' };
+  // Image path: convert compressed photo directly to a Firestore-safe base64 Data URL
+  if (onProgress) onProgress(25);
+  let dataUrl = await blobToDataUrl(fileOrBlob);
+  if (onProgress) onProgress(65);
+  dataUrl = await ensureFirestoreSafeDataUrl(dataUrl);
+  if (onProgress) onProgress(100);
+
+  return {
+    url: dataUrl,
+    path,
+    storage: isLiveFirebase() ? 'firestore-base64' : 'demo-local'
+  };
 }
 
 /**
@@ -251,36 +311,46 @@ export async function submitCitizenReport(input, onProgress) {
     isDlpReopen = isWithinDlp(nearestMh.manhole.dlpExpiryDate);
   }
 
-  // 4) Upload Photo & Video Evidence (with progress)
+  // 4) Process Photo (base64 Data URL in Firestore) & skip Video if Storage disabled
   const media = { hasPhoto: false, hasVideo: false };
   if (input.photo) {
     const res = await uploadMediaWithProgress({
-      fileOrBlob: input.photo.blob,
+      fileOrBlob: input.photo.blob || null,
       path: `reports/${ticketId}/${input.photo.fileName}`,
-      contentType: input.photo.contentType,
+      contentType: input.photo.contentType || 'image/jpeg',
       onProgress: (p) => onProgress && onProgress(p, 'photo')
     });
-    media.hasPhoto = true;
+    const finalPhotoUrl =
+      res?.url ||
+      (input.photo.dataUrl ? await ensureFirestoreSafeDataUrl(input.photo.dataUrl) : null);
+
+    media.hasPhoto = Boolean(finalPhotoUrl);
     media.photoLabel = input.photo.fileName;
-    media.photoUrl = res?.url || input.photo.dataUrl || null;
+    media.photoUrl = finalPhotoUrl;
+    if (!finalPhotoUrl) {
+      media.photoNote = 'Photo exceeded safe Firestore document size (1 MiB limit).';
+    }
   }
   if (input.video) {
-    const res = await uploadMediaWithProgress({
-      fileOrBlob: input.video.file,
-      path: `reports/${ticketId}/${input.video.fileName}`,
-      contentType: input.video.contentType,
-      onProgress: (p) => onProgress && onProgress(p, 'video')
-    });
-    media.hasVideo = true;
-    media.videoLabel = input.video.fileName;
-    media.videoDuration = input.video.duration;
-    media.videoUrl = res?.url || null;
-  }
-
-  // Note: avoid storing giant base64 strings repeatedly in localStorage quota
-  if (!isLiveFirebase() && media.photoUrl && media.photoUrl.length > 220000) {
-    media.photoUrl = null;
-    media.photoNote = 'Compressed preview retained in active session (Firebase Storage persists full resolution).';
+    if (!FIREBASE_STORAGE_ENABLED) {
+      media.hasVideo = false;
+      media.videoLabel = input.video.fileName;
+      media.videoDuration = input.video.duration;
+      media.videoUrl = null;
+      media.videoSkipped = true;
+      media.videoNote = 'Video upload skipped (Firebase Storage is not enabled on this free plan).';
+    } else {
+      const res = await uploadMediaWithProgress({
+        fileOrBlob: input.video.file,
+        path: `reports/${ticketId}/${input.video.fileName}`,
+        contentType: input.video.contentType,
+        onProgress: (p) => onProgress && onProgress(p, 'video')
+      });
+      media.hasVideo = Boolean(res?.url);
+      media.videoLabel = input.video.fileName;
+      media.videoDuration = input.video.duration;
+      media.videoUrl = res?.url || null;
+    }
   }
 
   const report = {
@@ -308,8 +378,22 @@ export async function submitCitizenReport(input, onProgress) {
     dispute: null
   };
 
+  // Full report (with Firestore-safe base64 photoUrl) is written to Cloud Firestore;
+  // localStorage copy trims very large base64 strings only if needed to avoid browser quota errors.
+  const localReport =
+    report.media?.photoUrl && report.media.photoUrl.length > MAX_LOCAL_DATA_URL_LEN
+      ? {
+          ...report,
+          media: {
+            ...report.media,
+            photoUrl: null,
+            photoNote: 'Saved in Firestore as base64 Data URL (omitted from localStorage cache to save quota).'
+          }
+        }
+      : report;
+
   const updated = readLocal(STORAGE_KEYS.reports, SEED_REPORTS);
-  updated.unshift(report);
+  updated.unshift(localReport);
   writeLocal(STORAGE_KEYS.reports, updated);
 
   if (isLiveFirebase()) {
@@ -408,24 +492,34 @@ export async function submitContractorRepairProof(ticketId, payload, onProgress)
   if (!target) throw new Error('Ticket not found.');
 
   let photoLabel = null;
+  let photoUrl = null;
   let videoLabel = null;
+  let videoSkipped = false;
   if (payload.photo) {
-    await uploadMediaWithProgress({
-      fileOrBlob: payload.photo.blob,
+    const res = await uploadMediaWithProgress({
+      fileOrBlob: payload.photo.blob || null,
       path: `repairs/${ticketId}/${payload.photo.fileName}`,
-      contentType: payload.photo.contentType,
+      contentType: payload.photo.contentType || 'image/jpeg',
       onProgress: (p) => onProgress && onProgress(p, 'photo')
     });
     photoLabel = payload.photo.fileName;
+    photoUrl =
+      res?.url ||
+      (payload.photo.dataUrl ? await ensureFirestoreSafeDataUrl(payload.photo.dataUrl) : null);
   }
   if (payload.video) {
-    await uploadMediaWithProgress({
-      fileOrBlob: payload.video.file,
-      path: `repairs/${ticketId}/${payload.video.fileName}`,
-      contentType: payload.video.contentType,
-      onProgress: (p) => onProgress && onProgress(p, 'video')
-    });
-    videoLabel = payload.video.fileName;
+    if (!FIREBASE_STORAGE_ENABLED) {
+      videoLabel = payload.video.fileName;
+      videoSkipped = true;
+    } else {
+      await uploadMediaWithProgress({
+        fileOrBlob: payload.video.file,
+        path: `repairs/${ticketId}/${payload.video.fileName}`,
+        contentType: payload.video.contentType,
+        onProgress: (p) => onProgress && onProgress(p, 'video')
+      });
+      videoLabel = payload.video.fileName;
+    }
   }
 
   target.status = 'Repaired';
@@ -433,10 +527,12 @@ export async function submitContractorRepairProof(ticketId, payload, onProgress)
   target.repairProof = {
     note: payload.note,
     submittedAt: target.updatedAt,
-    hasPhoto: Boolean(photoLabel),
+    hasPhoto: Boolean(photoUrl || photoLabel),
     photoLabel,
-    hasVideo: Boolean(videoLabel),
+    photoUrl,
+    hasVideo: Boolean(videoLabel) && !videoSkipped,
     videoLabel,
+    videoSkipped,
     contractorLat: payload.contractorLat,
     contractorLng: payload.contractorLng,
     distanceMeters: payload.distanceMeters,
